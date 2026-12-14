@@ -38,6 +38,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import SpecifierSet
 from packaging.tags import Tag, parse_tag
 from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
@@ -143,10 +144,12 @@ def _validate_distribution_metadata(data: bytes, *, expected_version: str, conte
         except InvalidRequirement as exc:
             _error(f"{context} has invalid Requires-Dist {raw!r}: {exc}")
         requirements.setdefault(canonicalize_name(requirement.name), []).append(requirement)
-    expected_runtime = {"duckdb": ">=1.4.1", "pyarrow": ">=18.1"}
+    # Compared as sets: `packaging` renders `>=1.4.1,!=2.0.0` as
+    # `!=2.0.0,>=1.4.1`, and a build backend may write either.
+    expected_runtime = {"duckdb": ">=1.4.1,!=2.0.0", "pyarrow": ">=18.1"}
     for package, specifier in expected_runtime.items():
         matches = [req for req in requirements.get(package, []) if req.marker is None]
-        if len(matches) != 1 or str(matches[0].specifier) != specifier:
+        if len(matches) != 1 or matches[0].specifier != SpecifierSet(specifier):
             _error(f"{context} must contain one unconditional {package}{specifier} requirement")
 
 

@@ -62,6 +62,7 @@ def _wheel(
     extra_member: tuple[str, bytes] | None = None,
     corrupt_record_for: str | None = None,
     symlink_member: str | None = None,
+    requires_duckdb: str = "duckdb>=1.4.1,!=2.0.0",
 ) -> Path:
     platform = PLATFORMS[target]
     filename = f"gffbase-{version}-cp310-abi3-{platform}.whl"
@@ -75,7 +76,7 @@ def _wheel(
             f"Name: {metadata_name}\n"
             f"Version: {metadata_version or version}\n"
             "Requires-Python: >=3.10\n"
-            "Requires-Dist: duckdb>=1.4.1\n"
+            f"Requires-Dist: {requires_duckdb}\n"
             "Requires-Dist: pyarrow>=18.1\n"
             "License-File: LICENSE\n\n"
         ).encode(),
@@ -140,7 +141,7 @@ def _sdist(
             "Name: gffbase\n"
             f"Version: {metadata_version or version}\n"
             "Requires-Python: >=3.10\n"
-            "Requires-Dist: duckdb>=1.4.1\n"
+            "Requires-Dist: duckdb>=1.4.1,!=2.0.0\n"
             "Requires-Dist: pyarrow>=18.1\n\n"
         ),
         f"{top}/pyproject.toml": _tar_bytes(
@@ -151,7 +152,7 @@ def _sdist(
             'name = "gffbase"\n'
             f'version = "{version}"\n'
             'requires-python = ">=3.10"\n'
-            'dependencies = ["duckdb>=1.4.1", "pyarrow>=18.1"]\n'
+            'dependencies = ["duckdb>=1.4.1,!=2.0.0", "pyarrow>=18.1"]\n'
         ),
         f"{top}/rust/Cargo.toml": _tar_bytes(
             f'[package]\nname = "gffbase-core"\nversion = "{cargo_version}"\n'
@@ -239,6 +240,27 @@ def test_wheel_metadata_contents_and_record_are_verified(
             expected_version=VERSION,
             expected_targets={"linux-x86_64"},
         )
+
+
+@pytest.mark.parametrize(
+    ("requirement", "accepted"),
+    [
+        ("duckdb>=1.4.1,!=2.0.0", True),
+        ("duckdb!=2.0.0,>=1.4.1", True),  # how `packaging` renders the same set
+        ("duckdb>=1.4.1", False),  # lets pip pick DuckDB 2.0.0
+        ("duckdb>=1.4.1,!=2.0.0,<3", False),  # an upper bound nobody decided on
+    ],
+)
+def test_wheel_metadata_must_exclude_duckdb_2_0_0(tmp_path: Path, requirement: str, accepted: bool):
+    _complete_set(tmp_path)
+    _wheel(tmp_path, "linux-x86_64", requires_duckdb=requirement)  # overwrites that target
+    if accepted:
+        release_artifacts.inspect_artifact_set(tmp_path, expected_version=VERSION)
+        return
+    with pytest.raises(
+        release_artifacts.ArtifactValidationError, match=r"duckdb>=1\.4\.1,!=2\.0\.0"
+    ):
+        release_artifacts.inspect_artifact_set(tmp_path, expected_version=VERSION)
 
 
 @pytest.mark.parametrize(

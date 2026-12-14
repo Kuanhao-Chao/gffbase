@@ -62,7 +62,13 @@ dependencies = [
     # comment here used to cite that job before it existed. Both projects
     # dropped Python 3.9 before these releases, so a single dependency set
     # covers the whole supported 3.10-3.14 range with no environment markers.
-    "duckdb>=1.4.1",
+    #
+    # `!=2.0.0`: DuckDB 2.0.0 could miss rows holding NULL values when
+    # filtering tables in files DuckDB 1.x wrote -- every gffbase database
+    # built before DuckDB 2 -- and 2.0.1 fixed it (duckdb#28355). `import
+    # gffbase` warns if 2.0.0 is installed anyway. No upper bound: CI tests
+    # the 1.x and 2.x lines in cells of their own.
+    "duckdb>=1.4.1,!=2.0.0",
     "pyarrow>=18.1",
 ]
 
