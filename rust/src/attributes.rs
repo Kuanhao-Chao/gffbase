@@ -116,7 +116,7 @@ pub fn parse_attributes_observing(
                 // ` g1 `. Strict keeps every byte.
                 let spaced_separator = seg
                     .find('=')
-                    .map_or(false, |i| seg[..i].ends_with(char::is_whitespace));
+                    .is_some_and(|i| seg[..i].ends_with(char::is_whitespace));
                 if spaced_separator {
                     strip_whole_quotes(raw_val.trim_matches(' '))
                 } else {
