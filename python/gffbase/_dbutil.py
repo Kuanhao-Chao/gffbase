@@ -188,6 +188,58 @@ def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
         ) from exc
 
 
+#: What DuckDB says when a database file is in a newer storage format than it
+#: can read (1.4 through 2.0 all use this wording).
+_NEWER_STORAGE = "Trying to read a database file with version number"
+
+
+def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open the database file at `path`.
+
+    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x and
+    opened under 1.x, which is all Python 3.10 can install -- fails in DuckDB
+    with "version number 999, but we can only read versions between 64 and
+    68". That is raised here as a `SchemaVersionError` that says what happened
+    and what to do.
+    """
+    try:
+        return duckdb.connect(path, read_only=read_only)
+    except duckdb.IOException as exc:
+        if _NEWER_STORAGE not in str(exc):
+            raise
+        from gffbase.exceptions import SchemaVersionError
+
+        raise SchemaVersionError(
+            f"{path} was written by a newer DuckDB than the installed {duckdb.__version__} "
+            "can read -- a database built under DuckDB 2.x cannot be opened by DuckDB 1.x. "
+            "Upgrade DuckDB here (pip install --upgrade 'duckdb>=2.0.1'; DuckDB 2 needs "
+            "Python 3.11 or later), or rebuild the database from its annotation file "
+            "under this DuckDB."
+        ) from exc
+
+
+#: DuckDB releases gffbase must not be used with, and why.
+_KNOWN_BAD_DUCKDB = {
+    "2.0.0": (
+        "DuckDB 2.0.0 can miss rows holding NULL values when it filters tables in "
+        "database files written by DuckDB 1.x -- every gffbase database built before "
+        "DuckDB 2, whose tables hold NULLs -- so queries can silently return too few "
+        "features. DuckDB 2.0.1 fixes it: pip install --upgrade 'duckdb>=2.0.1'."
+    ),
+}
+
+
+def warn_if_known_bad_duckdb(version: str | None = None) -> None:
+    """Warn once, at import, when the installed DuckDB is a known-bad release.
+
+    `pyproject.toml` excludes 2.0.0, but a pinned lockfile, a conda
+    environment or `--no-deps` can still put it under gffbase.
+    """
+    reason = _KNOWN_BAD_DUCKDB.get(version or duckdb.__version__)
+    if reason:
+        warnings.warn(reason, RuntimeWarning, stacklevel=2)
+
+
 def _sql_literal(value) -> str:
     """Render a Python scalar as a DuckDB literal.
 

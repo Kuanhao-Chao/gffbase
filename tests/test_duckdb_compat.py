@@ -29,7 +29,10 @@ checks pass trivially; CI runs them on DuckDB 1.4.1, 1.5 and 2.x.
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
 import sys
+import textwrap
 import warnings
 from pathlib import Path
 
@@ -41,6 +44,7 @@ from gffbase import _dbutil, create_db
 from gffbase.feature import feature_from_line
 
 DATA = Path(__file__).parent / "data"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = Path(gffbase.__file__).parent
 
 #: DuckDB 2's exception for the open-result rule; absent on 1.x.
@@ -283,3 +287,90 @@ def test_duckdb_result_handling_goes_through_dbutil():
         "call these through gffbase._dbutil (fetch_one/scalar/to_arrow/register...):\n"
         + "\n".join(offenders)
     )
+
+
+# ---------------------------------------------------------------------------
+# DuckDB 2.0.0 is excluded: it could miss rows with NULLs in 1.x-written files
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "version, warns", [("2.0.0", True), ("2.0.1", False), ("1.5.5", False), ("1.4.1", False)]
+)
+def test_only_duckdb_2_0_0_is_warned_about(version, warns):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _dbutil.warn_if_known_bad_duckdb(version)
+    hits = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    assert bool(hits) is warns
+    if warns:
+        assert "2.0.1" in str(hits[0].message)
+
+
+def test_importing_gffbase_under_duckdb_2_0_0_warns():
+    code = textwrap.dedent(
+        """
+        import warnings
+        import duckdb
+        duckdb.__version__ = "2.0.0"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            import gffbase
+        print([str(w.message) for w in caught if w.category is RuntimeWarning])
+        """
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"}
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env=env,
+        timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "NULL" in proc.stdout and "2.0.1" in proc.stdout, proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# A database built under DuckDB 2 is one-way: 1.x cannot read its storage
+# ---------------------------------------------------------------------------
+
+BUILT_BY_DUCKDB_2 = DATA / "duckdb2" / "hierarchy.duckdb.gz"
+ON_DUCKDB_1 = duckdb.__version__.startswith("1.")
+
+
+@pytest.fixture
+def built_by_duckdb_2(tmp_path) -> str:
+    import gzip
+
+    path = tmp_path / "hierarchy.duckdb"
+    path.write_bytes(gzip.decompress(BUILT_BY_DUCKDB_2.read_bytes()))
+    return str(path)
+
+
+@pytest.mark.skipif(not ON_DUCKDB_1, reason="DuckDB 2 reads its own files")
+@pytest.mark.parametrize(
+    "open_it",
+    [
+        lambda path: gffbase.FeatureDB(path, read_only=True),
+        lambda path: gffbase.FeatureDB(path),
+        lambda path: gffbase.migrate_v1_to_v2(path),
+    ],
+    ids=["read_only", "writable", "migrate"],
+)
+def test_duckdb_1_says_why_it_cannot_open_a_duckdb_2_file(built_by_duckdb_2, open_it):
+    from gffbase.exceptions import SchemaVersionError
+
+    with pytest.raises(SchemaVersionError, match="newer DuckDB") as info:
+        open_it(built_by_duckdb_2)
+    assert "duckdb>=2.0.1" in str(info.value)
+    assert isinstance(info.value.__cause__, duckdb.IOException)
+
+
+@pytest.mark.skipif(ON_DUCKDB_1, reason="DuckDB 1.x cannot read this file")
+def test_duckdb_2_opens_and_queries_its_own_file(built_by_duckdb_2):
+    db = gffbase.FeatureDB(built_by_duckdb_2, read_only=True)
+    assert {f.id for f in db.children("g1", level=1)} == {"t1", "t2"}
+    assert db.children_batched(["g1"]).num_rows == 7
+    assert gffbase.validate_db(db).ok

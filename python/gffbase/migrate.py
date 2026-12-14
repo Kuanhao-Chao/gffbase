@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from gffbase._dbutil import scalar_or
+from gffbase._dbutil import connect, scalar_or
 from gffbase.exceptions import SchemaVersionError
 from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW
 
@@ -170,7 +170,7 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
         if isinstance(target, duckdb.DuckDBPyConnection):
             con = target
         else:
-            con = duckdb.connect(str(target))
+            con = connect(str(target))
             owned = True
 
     try:

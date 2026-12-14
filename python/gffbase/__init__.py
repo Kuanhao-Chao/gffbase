@@ -40,6 +40,7 @@ from gffbase import (
     merge_criteria,
     version,
 )
+from gffbase._dbutil import warn_if_known_bad_duckdb as _warn_if_known_bad_duckdb
 from gffbase._version import __version__
 from gffbase.create_db import create_db
 from gffbase.exceptions import (
@@ -90,6 +91,8 @@ except ImportError:
 else:
     _require_matching_native_version(_native_module)
     GFFFormatError = _native_module.GFFFormatError
+
+_warn_if_known_bad_duckdb()
 
 __all__ = [
     # Drop-in legacy surface

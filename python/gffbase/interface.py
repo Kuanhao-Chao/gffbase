@@ -43,6 +43,7 @@ import duckdb
 
 from gffbase._dbutil import (
     apply_settings,
+    connect,
     default_threads,
     fetch_one,
     in_transaction,
@@ -484,7 +485,7 @@ class FeatureDB:
                     f"no such database: {self.dbfn}. read_only=True cannot create one; "
                     "build it with create_db() first."
                 )
-            self.conn = duckdb.connect(self.dbfn, read_only=self._read_only)
+            self.conn = connect(self.dbfn, read_only=self._read_only)
             self._owns_conn = True if _own_conn is None else bool(_own_conn)
             # A connection this handle opened gets gffbase's thread default,
             # as an ingest's does; one the caller passed in keeps theirs.
