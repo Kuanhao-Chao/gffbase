@@ -17,13 +17,11 @@ from gffbase import ingest
 from gffbase._dbutil import scalar
 from gffbase._options import IngestOptions
 
+from tests.parity.differential import oracle_corpus
 from tests.test_ingest_producer_equivalence import _dump
 
-DATA = os.environ.get("GFFBASE_GFFUTILS_DATA", "/ccb/salz3/kh.chao/gffutils/gffutils/test/data")
-FIXTURES = sorted(
-    f
-    for f in (os.listdir(DATA) if os.path.isdir(DATA) else [])
-    if not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
+DATA, FIXTURES = oracle_corpus(
+    lambda f: not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
 )
 
 
