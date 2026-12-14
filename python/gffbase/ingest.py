@@ -38,7 +38,14 @@ import duckdb
 import pyarrow as pa
 
 from gffbase import parser as _parser
-from gffbase._dbutil import apply_settings, default_threads, scalar
+from gffbase._dbutil import (
+    apply_settings,
+    default_threads,
+    fetch_one,
+    register,
+    scalar,
+    scalar_or,
+)
 from gffbase._options import (
     IdSpecResolver,
     IngestOptions,
@@ -402,8 +409,8 @@ def _insert_batch(con, feats: pa.Table, attrs: pa.Table, has_spatial: bool) -> N
     # the spatial extension is loaded we ALSO compute `bbox` inline so
     # the R-tree build at the end of ingest is a single CREATE INDEX
     # (no UPDATE pass over the table).
-    con.register("__staging_features", feats)
-    con.register("__staging_attributes", attrs)
+    register(con, "__staging_features", feats)
+    register(con, "__staging_attributes", attrs)
     fcols = _ArrowBatchBuilder._staging_columns(_ArrowBatchBuilder.FEATURES_SCHEMA)
     if has_spatial:
         con.execute(
@@ -883,7 +890,7 @@ def _insert_rows(con, table: str, columns: tuple[str, ...], rows: list[tuple]) -
         return
     table_data = pa.table({name: [row[i] for row in rows] for i, name in enumerate(columns)})
     staging = f"__staging_{table}"
-    con.register(staging, table_data)
+    register(con, staging, table_data)
     try:
         con.execute(
             f"INSERT INTO {table} ({', '.join(columns)}) SELECT {', '.join(columns)} FROM {staging}"
@@ -1192,9 +1199,11 @@ def _prepare_gtf_parent_map(
         authored_ids = {location[5] for location in locations if location[3]}
         raw_id_collision = synthesize_missing and raw_id in taken and raw_id not in authored_ids
         occupied = (
-            con.execute(
-                "SELECT featuretype, is_synthetic FROM features WHERE id = ?", [raw_id]
-            ).fetchone()
+            fetch_one(
+                con,
+                "SELECT featuretype, is_synthetic FROM features WHERE id = ? LIMIT 1",
+                [raw_id],
+            )
             if raw_id_collision
             else None
         )
@@ -1389,7 +1398,8 @@ def _resolve_deferred_duplicates(con, deferred, options, autoinc, builder, seqid
         if (blob := _render_attributes_blob(attrs.get(fid, []), fmt)) is not None
     ]
     if blobs:
-        con.register(
+        register(
+            con,
             "__staging_blobs",
             pa.table({"id": [b[0] for b in blobs], "blob": [b[1] for b in blobs]}),
         )
@@ -1859,7 +1869,7 @@ def _build_database(
                 "new_id": [n for _, n in duplicate_pairs],
             }
         )
-        con.register("__staging_dups", dup_tbl)
+        register(con, "__staging_dups", dup_tbl)
         con.execute(
             "INSERT INTO duplicates (original_id, new_id) "
             "SELECT original_id, new_id FROM __staging_dups"
@@ -1891,7 +1901,7 @@ def _build_database(
     # Persist directives in one shot (set-based).
     if directives:
         dir_table = pa.table({"directive": directives})
-        con.register("__staging_directives", dir_table)
+        register(con, "__staging_directives", dir_table)
         con.execute("INSERT INTO directives (directive) SELECT directive FROM __staging_directives")
         con.unregister("__staging_directives")
     clock.mark("directives")
@@ -1930,7 +1940,7 @@ def _build_database(
     # those late IDs.
     if autoinc:
         ai_tbl = pa.table({"base": list(autoinc.keys()), "n": [int(v) for v in autoinc.values()]})
-        con.register("__staging_autoinc", ai_tbl)
+        register(con, "__staging_autoinc", ai_tbl)
         con.execute("INSERT INTO autoincrements (base, n) SELECT base, n FROM __staging_autoinc")
         con.unregister("__staging_autoinc")
     clock.mark("autoincrements")
@@ -2059,9 +2069,10 @@ def _add_features_primary_key(con) -> None:
     try:
         con.execute(FEATURES_PRIMARY_KEY)
     except duckdb.ConstraintException as exc:
-        row = con.execute(
-            "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1"
-        ).fetchone()
+        row = fetch_one(
+            con,
+            "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1",
+        )
         raise DuplicateIDError(f"Duplicate ID {row[0] if row else '?'}") from exc
 
 
@@ -2206,7 +2217,7 @@ class _MemoryBudget:
     def __init__(self, con, dbfn: str, pragmas: dict | None):
         self.con = con
         chosen = any(str(key).lower() == "memory_limit" for key in (pragmas or {}))
-        current = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        current = scalar(con, "SELECT current_setting('memory_limit')")
         self.ceiling = _setting_bytes(current) or 0
         self.limit = INGEST_MEMORY_LIMIT
         self.active = dbfn != ":memory:" and not chosen and self.limit < self.ceiling
@@ -2417,13 +2428,9 @@ def _synthesize_transcripts(
     source: str = DERIVED_SOURCE[MODE_COMPAT],
 ) -> int:
     """Run the GROUP BY transcript synthesis. Returns rows inserted."""
-    before = con.execute(
-        "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'"
-    ).fetchone()[0]
+    before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
     con.execute(GTF_SYNTHESIZE_TRANSCRIPTS, [source, transcript_key, subfeature])
-    after = con.execute(
-        "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'"
-    ).fetchone()[0]
+    after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
     n = after - before
     # Make the synthesized transcripts visible to subsequent passes by giving
     # them a self-referential transcript_id attribute, then propagate the
@@ -2440,9 +2447,9 @@ def _synthesize_genes(
     gene_key: str = "gene_id",
     source: str = DERIVED_SOURCE[MODE_COMPAT],
 ) -> int:
-    before = con.execute("SELECT COUNT(*) FROM features WHERE featuretype = 'gene'").fetchone()[0]
+    before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
     con.execute(GTF_SYNTHESIZE_GENES, [source, gene_key, subfeature])
-    after = con.execute("SELECT COUNT(*) FROM features WHERE featuretype = 'gene'").fetchone()[0]
+    after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
     n = after - before
     # Mirror the synthesized gene_id into attributes so downstream queries
     # treat synthesized genes the same as authored ones.
@@ -2529,8 +2536,7 @@ def _write_meta(
 
     # Closure max depth: used by FeatureDB's relational dispatcher to
     # pick the cache vs. dynamic CTE without a per-call query.
-    row = con.execute("SELECT MAX(depth) FROM closure").fetchone()
-    closure_max_depth = int(row[0]) if row and row[0] is not None else 0
+    closure_max_depth = int(scalar_or(con, "SELECT MAX(depth) FROM closure", 0))
     # How many features were built from more than one input line. Stored rather
     # than computed per query because it gates whether the query builders emit
     # the segment-overlap conjunct at all: at zero -- the case for every GTF

@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 
 from duckdb import Error as DuckDBError
 
+from gffbase._dbutil import fetch_one, scalar, scalar_or
+
 _log = logging.getLogger("gffbase.validate")
 
 ERROR = "error"
@@ -141,7 +143,7 @@ def _count(con, sql: str, params=None) -> tuple[int, tuple]:
     """Run an offender-listing query; return how many and a few examples."""
     offender_sql = sql.strip().rstrip(";")
     params = [] if params is None else params
-    count = con.execute(f"SELECT COUNT(*) FROM ({offender_sql}) offenders", params).fetchone()[0]
+    count = scalar(con, f"SELECT COUNT(*) FROM ({offender_sql}) offenders", params)
     examples = con.execute(f"{offender_sql} LIMIT {_EXAMPLE_LIMIT}", params).fetchall()
     return int(count), tuple(examples)
 
@@ -361,15 +363,15 @@ def _inv11_exact_closure(con):
     """
     depth_row = None
     if _has_table(con, "meta"):
-        depth_row = con.execute("SELECT value FROM meta WHERE key = 'max_depth'").fetchone()
+        depth_row = fetch_one(con, "SELECT value FROM meta WHERE key = 'max_depth'")
     if depth_row is not None:
         max_depth = int(depth_row[0])
     else:
         # Pre-metadata/v1 databases cannot tell us the configured ceiling.
         # Recompute at least direct edges and as far as their stored cache did,
         # avoiding claims about depths the database may never have promised.
-        row = con.execute("SELECT MAX(depth) FROM closure WHERE depth > 0").fetchone()
-        max_depth = max(1, int(row[0])) if row and row[0] is not None else 1
+        deepest = scalar_or(con, "SELECT MAX(depth) FROM closure WHERE depth > 0", None)
+        max_depth = max(1, int(deepest)) if deepest is not None else 1
 
     return _count(
         con,
@@ -612,12 +614,12 @@ def _inv12_attributes_reparse(con, sample: int | None):
 
     # Re-parse the way ingest parsed: a compat database stripped the quotes
     # around whole GFF3 values (gffutils' reading), a strict one kept them.
-    row = con.execute("SELECT value FROM meta WHERE key = 'validation'").fetchone()
+    row = fetch_one(con, "SELECT value FROM meta WHERE key = 'validation'")
     compat_quotes = row is None or row[0] != "ncbi"
 
     predicate = "attributes_blob IS NOT NULL AND is_synthetic = FALSE"
     eligible_sql = f"SELECT id, file_order FROM features WHERE {predicate} ORDER BY file_order"
-    eligible = int(con.execute(f"SELECT COUNT(*) FROM features WHERE {predicate}").fetchone()[0])
+    eligible = int(scalar(con, f"SELECT COUNT(*) FROM features WHERE {predicate}"))
     limit = "" if sample is None else " LIMIT ?"
     sql = (
         "WITH eligible AS ("
@@ -675,19 +677,16 @@ def _inv12_attributes_reparse(con, sample: int | None):
 
 
 def _has_table(con, name: str) -> bool:
-    return bool(
-        con.execute("SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ?", [name]).fetchone()[
-            0
-        ]
-    )
+    return bool(scalar(con, "SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ?", [name]))
 
 
 def _has_column(con, table: str, column: str) -> bool:
     return bool(
-        con.execute(
+        scalar(
+            con,
             "SELECT COUNT(*) FROM duckdb_columns() WHERE table_name = ? AND column_name = ?",
             [table, column],
-        ).fetchone()[0]
+        )
     )
 
 

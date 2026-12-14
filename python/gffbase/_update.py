@@ -40,6 +40,7 @@ from collections.abc import Callable
 
 import duckdb
 
+from gffbase._dbutil import fetch_one, register, scalar, to_arrow
 from gffbase.exceptions import DuplicateIDError, EmptyInputError
 from gffbase.feature import Feature, ParsedFeature
 
@@ -239,11 +240,12 @@ def _drop(con, ids: list[str], *, edges: bool = False) -> None:
 
 
 def _parsed_from_stage(stage_con, fid: str) -> ParsedFeature:
-    row = stage_con.execute(
+    row = fetch_one(
+        stage_con,
         'SELECT seqid, source, featuretype, start, "end", score, strand, frame, '
         "attributes_blob, extra_blob FROM features WHERE id = ?",
         [fid],
-    ).fetchone()
+    )
     pairs = stage_con.execute(
         "SELECT key, value, idx FROM attributes WHERE feature_id = ? AND seg_idx = 0 "
         "ORDER BY ord, rowid",
@@ -285,17 +287,12 @@ def _extend_seqid_map(conn, stage_con) -> dict[str, int]:
     return known
 
 
-def _arrow(cur):
-    # `to_arrow_table` on newer DuckDB, `fetch_arrow_table` on the 1.4 floor.
-    return cur.to_arrow_table() if hasattr(cur, "to_arrow_table") else cur.fetch_arrow_table()
-
-
 def _copy(conn, stage_con, offset: int, has_bbox: bool) -> None:
     """Copy every staged row into the target, re-banded and re-ordered."""
     cols = ", ".join(_FEATURE_COLS)
-    feats = _arrow(stage_con.execute(f"SELECT {cols} FROM features"))
-    attrs = _arrow(stage_con.execute(f"SELECT {', '.join(_ATTRIBUTE_COLS)} FROM attributes"))
-    segs = _arrow(stage_con.execute(f"SELECT {', '.join(_SEGMENT_COLS)} FROM segments"))
+    feats = to_arrow(stage_con.execute(f"SELECT {cols} FROM features"))
+    attrs = to_arrow(stage_con.execute(f"SELECT {', '.join(_ATTRIBUTE_COLS)} FROM attributes"))
+    segs = to_arrow(stage_con.execute(f"SELECT {', '.join(_SEGMENT_COLS)} FROM segments"))
 
     select = ", ".join(
         f"s.file_order + {int(offset)}" if c == "file_order" else f"s.{c}" for c in _FEATURE_COLS
@@ -307,9 +304,9 @@ def _copy(conn, stage_con, offset: int, has_bbox: bool) -> None:
             ', CASE WHEN s.start IS NULL OR s."end" IS NULL THEN NULL '
             'ELSE ST_MakeEnvelope(s.start, m.seqid_y, s."end", m.seqid_y + 1) END'
         )
-    conn.register("__upd_features", feats)
-    conn.register("__upd_attributes", attrs)
-    conn.register("__upd_segments", segs)
+    register(conn, "__upd_features", feats)
+    register(conn, "__upd_attributes", attrs)
+    register(conn, "__upd_segments", segs)
     try:
         conn.execute(
             f"INSERT INTO features ({cols}, seqid_y{bbox_col}) "
@@ -511,7 +508,7 @@ def merge(db, stage_con, options) -> None:
     # leaves it untouched.
     deferred = [_parsed_from_stage(stage_con, fid) for fid in merged]
     order_of = dict(stage_con.execute("SELECT id, file_order FROM features").fetchall())
-    offset = int(conn.execute("SELECT COALESCE(MAX(file_order), 0) FROM features").fetchone()[0])
+    offset = int(scalar(conn, "SELECT COALESCE(MAX(file_order), 0) FROM features"))
     merged_orders = [order_of[fid] + offset for fid in merged]
 
     _drop(stage_con, dropped + merged)
