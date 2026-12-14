@@ -222,9 +222,10 @@ def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
 _KNOWN_BAD_DUCKDB = {
     "2.0.0": (
         "DuckDB 2.0.0 can miss rows holding NULL values when it filters tables in "
-        "database files written by DuckDB 1.x -- every gffbase database built before "
-        "DuckDB 2, whose tables hold NULLs -- so queries can silently return too few "
-        "features. DuckDB 2.0.1 fixes it: pip install --upgrade 'duckdb>=2.0.1'."
+        "database files written by DuckDB 1.x -- as every gffbase database built "
+        "under DuckDB 1.x is, and its tables hold NULLs -- so queries can silently "
+        "return too few features. DuckDB 2.0.1 fixes it: "
+        "pip install --upgrade 'duckdb>=2.0.1'."
     ),
 }
 

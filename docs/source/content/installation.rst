@@ -165,11 +165,29 @@ Supported versions
    * - Python
      - 3.10, 3.11, 3.12, 3.13, 3.14
    * - DuckDB
-     - ≥ 1.4.1
+     - ≥ 1.4.1, except 2.0.0
    * - PyArrow
      - ≥ 18.1
    * - Rust (source builds only)
      - ≥ 1.83
 
 The DuckDB and PyArrow floors are not aspirational: a dedicated CI job installs
-exactly those versions and runs the whole suite against them.
+exactly those versions and runs the whole suite against them. CI also runs it on
+the newest DuckDB 1.5 and 2.x releases.
+
+.. _installation--duckdb-2:
+
+DuckDB 2
+~~~~~~~~
+
+pip picks DuckDB by Python version: DuckDB 2 needs Python 3.11 or later, so
+Python 3.10 gets DuckDB 1.x and newer Pythons get 2.x. GFFBase works on both.
+Two things differ:
+
+- **DuckDB 2.0.0 is excluded.** It could miss rows holding NULL values when
+  filtering tables in files DuckDB 1.x wrote, and every GFFBase database built
+  under DuckDB 1.x is such a file. 2.0.1 fixed it. ``import gffbase`` warns if
+  2.0.0 is installed anyway.
+- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x.** One
+  built under 1.x works under both. See
+  :ref:`connections--duckdb-versions-and-the-database-file`.

@@ -5,6 +5,102 @@ All notable changes to GFFBase are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+DuckDB 2 support. On Python 3.11 and later, `pip install gffbase` resolves
+DuckDB 2, under which batched Arrow and polars output, `merge_all`,
+`region_batched` and GTF synthesis under `create_unique` failed. GFFBase now
+works on DuckDB 1.4.1 through 2.x, 2.0.0 excepted. This release also fixes
+coalescing in `gffbase migrate`, the `gffbase validate` report and ingest's
+out-of-memory errors, and the CLI's read commands now open the database
+read-only.
+
+### Fixed
+
+- **DuckDB 2.** The batched methods and `to_table()` raised `AttributeError`
+  for Arrow output, the default, and for polars: DuckDB 2 removed
+  `fetch_arrow_table()` and `pl()` from `execute()` results. `merge_all`,
+  `region_batched` and GTF synthesis under `create_unique` raised
+  `ResourceInUseException`: DuckDB 2 refuses `register()` while a result is
+  unread, and `fetchone()` on a one-row result leaves it unread. GFFBase now
+  reads every result it starts to its end, and converts results with
+  whichever method the installed DuckDB has. On DuckDB 2.0.1 the default suite
+  went from 71 failing tests to none, and `update()` no longer warns about an
+  extra Arrow copy on every call.
+- **Coalescing left relations pointing at ids it had fused away.**
+  `gffbase migrate --coalesce` left `edges` and `closure` rows naming them,
+  visible through `relations_compat`, `execute()` and `export_sqlite()` and
+  reported by `gffbase validate` (INV-6). Under
+  `on_multipart_conflict="split"`, a feature it renamed dropped out of its
+  parent's `children()`. Relations now follow the rows, the closure is
+  rebuilt, and `coalesce_multipart` runs in one transaction, so a refused run
+  changes nothing.
+- **The validate command marked failed invariants as passing.**
+  `gffbase validate` printed `ok` for invariants that had just failed. It now
+  prints `ok` only for those that held, and each violation once, with its row
+  count and example rows.
+- **Full validation of a v1 database in compatibility mode** reported INV-12
+  as an error ("check could not run"). INV-12 needs the `segments` table,
+  which such a database lacks, so it is now skipped there, as the other checks
+  that need it already were.
+- **Ingest running out of memory for good**, typically when DuckDB's temp
+  directory sits on a nearly full disk, surfaced as DuckDB's own error --
+  after a failed rollback, a `FatalException` ("database has been
+  invalidated") naming neither memory nor disk. Ingest now raises
+  `duckdb.OutOfMemoryException` naming the memory limit, the temp directory
+  and the free space on its disk, and the `pragmas` that change each.
+
+### Changed
+
+- **The CLI's read commands open the database read-only**: `fetch`,
+  `children`, `parents`, `region`, `search`, `stats` and `validate`. They no
+  longer upgrade a v1 file in place -- it opens in compatibility mode, with a
+  note naming `gffbase migrate` -- and no longer take DuckDB's exclusive lock,
+  so they can run while other processes read the file.
+- **The DuckDB requirement excludes 2.0.0**: `duckdb>=1.4.1,!=2.0.0`. DuckDB
+  2.0.0 could miss rows holding NULL values when filtering tables in files
+  DuckDB 1.x wrote, as every GFFBase database built under DuckDB 1.x is, and
+  [2.0.1 fixed it](https://duckdb.org/2026/11/20/announcing-duckdb-201).
+  `import gffbase` warns if 2.0.0 is installed anyway.
+- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x, and now
+  says so**: `SchemaVersionError` names both ways out -- upgrade DuckDB, or
+  rebuild the database under the DuckDB at hand -- where DuckDB raised an
+  `IOException` about the file's version number. A database built under
+  DuckDB 1.x stays readable by 1.x after DuckDB 2 writes to it.
+
+### Testing and CI
+
+- **CI tests DuckDB 1.5 and 2.x explicitly**, in pinned cells on the R-tree
+  and B-tree paths, beside the matrix that tests whatever pip resolves --
+  which is how DuckDB 2.0 turned `main` red with no commit to point at. Every
+  cell prints the DuckDB it resolved, and mypy runs against DuckDB 1.4.1's
+  stubs and 2.x's.
+- **A DuckDB compatibility suite**, `tests/test_duckdb_compat.py`, holds what
+  depends on the DuckDB version to one contract, including a committed
+  database built under DuckDB 2.0.1; an AST check keeps result handling inside
+  `gffbase._dbutil`.
+- **The equivalence oracles run on the vendored upstream corpus.** They
+  defaulted to a path on one cluster, so everywhere else, CI included, their
+  corpus cases were skipped. With no configuration the three modules now run
+  396, 27 and 76 tests, up from 72, 2 and 22.
+- **The RefSeq GRCh38.p14 benchmark corpus** comes from NCBI's `RS_2025_08`
+  annotation-release path. Each release replaces the pinned "current" copy in
+  place, and RS_2026_11 changed its bytes, so the canonical benchmark failed
+  its checksum.
+- **Development checks:** mypy skips numpy's stubs, which numpy 2.5 writes in
+  syntax mypy rejects while targeting Python 3.10, and Clippy on current
+  stable Rust is clean.
+
+### Documentation
+
+- **Connections** covers reading a result to its end under DuckDB 2, and which
+  DuckDB can open which database file; **Installation** gains DuckDB 2 notes.
+- **Command line** says which commands open the database read-only, and shows
+  `gffbase validate` output as the command prints it.
+- **The architecture page describes 0.3**, whose parser streams its input, and
+  CONTRIBUTING documents the Rust checks and the macOS `DYLD_LIBRARY_PATH`
+  setting `cargo test` needs with a conda Python.
+
 ## [0.3.0] — 2026-09-27
 
 A performance and robustness release: ingest rebuilt around a streaming Rust
@@ -1710,6 +1806,7 @@ the security advisory.
 
 Initial public release.
 
+[Unreleased]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.1.0...v0.2.0

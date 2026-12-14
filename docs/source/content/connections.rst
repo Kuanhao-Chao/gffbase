@@ -208,6 +208,68 @@ GFFBase already keeps a second internal cursor for segment prefetching, which
 is why iterating discontinuous features works; that cursor is closed by
 ``close()`` regardless of who owns the connection.
 
+.. _connections--read-a-result-to-its-end:
+
+Read a result to its end
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``db.execute()`` hands back DuckDB's own result, on the connection every other
+method uses. Under DuckDB 2, a ``SELECT`` result that has not been read to its
+end -- ``fetchone()`` on a one-row result does not get there -- keeps the
+connection busy, and DuckDB refuses to register a table on it until it is
+read. ``region_batched()`` registers its regions before it queries, so it
+raises DuckDB's ``ResourceInUseException``, with a message saying which result
+is in the way. DuckDB 1.x has no such rule.
+
+Read what you start, or run a query you only partly read on a cursor of its
+own:
+
+.. docs-test: isolated
+
+.. code-block:: python
+
+   result = db.execute("SELECT id FROM features ORDER BY id")
+   first = result.fetchone()
+   rest = result.fetchall()        # read to the end: the connection is free
+   table = db.region_batched([("chr1", 1, 1000)])
+
+   cursor = db.conn.cursor()       # a result of its own, on the same database
+   two = cursor.execute("SELECT id FROM features ORDER BY id").fetchmany(2)
+   table = db.region_batched([("chr1", 1, 1000)])   # the cursor is not in the way
+   cursor.close()
+
+Under DuckDB 2, ``db.conn.complete()`` discards an unfinished result without
+reading it. GFFBase reads every result it starts to its end, and a new
+``execute()`` replaces an unread result, so a method whose first step is a
+query is never refused.
+
+----
+
+.. _connections--duckdb-versions-and-the-database-file:
+
+DuckDB versions and the database file
+-------------------------------------
+
+A GFFBase database is a DuckDB file, and DuckDB 2 changed the file format.
+
+- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x**, and 1.x
+  is all Python 3.10 can install. Opening one raises ``SchemaVersionError``
+  naming both ways out: upgrade DuckDB (``pip install --upgrade
+  'duckdb>=2.0.1'``, on Python 3.11 or later), or rebuild the database from its
+  annotation file under the DuckDB you have.
+- **A database built under DuckDB 1.x works under both.** DuckDB 2 reads it
+  and writes to it -- ``update()``, ``gffbase migrate``, coalescing -- without
+  changing its format, so DuckDB 1.x can still open it afterwards. Rebuilding
+  it under DuckDB 2, with ``create_db(..., force=True)``, makes a DuckDB 2 file.
+
+To move a database between environments on different DuckDB lines, build it
+under the older one.
+
+DuckDB 2.0.0 is excluded from GFFBase's requirements: it could miss rows
+holding NULL values when filtering tables in files DuckDB 1.x wrote, which
+every GFFBase database built under DuckDB 1.x is. ``import gffbase`` warns if it
+is installed anyway.
+
 ----
 
 .. _connections--in-memory-databases:
