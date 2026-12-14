@@ -271,6 +271,25 @@ Fix automatically with:
 
 CI requires both to pass.
 
+The Rust crate has its own checks; CI runs them on Rust 1.83, the minimum
+supported version:
+
+.. code-block:: bash
+
+   cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+   cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+   cargo test --manifest-path rust/Cargo.toml
+
+On macOS, ``cargo test`` can abort before running anything with
+``dyld[…]: Library not loaded: @rpath/libpython3.X.dylib``. The test binary
+links the Python interpreter's library, and a conda or Anaconda Python keeps it
+outside the loader's search path. Point the loader at it:
+
+.. code-block:: bash
+
+   DYLD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')" \
+     cargo test --manifest-path rust/Cargo.toml
+
 .. _contributing--46-documentation:
 
 4.6 Documentation

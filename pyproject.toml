@@ -349,6 +349,17 @@ module = [
 ]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# gffbase never imports numpy; the optional libraries above do. numpy >= 2.5
+# ships stubs written in 3.12 syntax (`type X = ...`), which mypy refuses to
+# parse while targeting 3.10 -- so `mypy` failed on any machine with a recent
+# numpy installed (CI's lint job has none). Skipping numpy's stubs leaves every
+# gffbase module fully checked. numpy ships `.pyi` stubs, and `follow_imports`
+# applies to stubs only together with `follow_imports_for_stubs`.
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
