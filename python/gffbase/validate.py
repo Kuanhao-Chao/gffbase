@@ -742,15 +742,19 @@ def validate_db(
             )
 
     if level == "full":
-        for number, stable_id, name, fn in (
-            ("INV-11 exact", "INV-11-exact", "closure_exact", _inv11_exact_closure),
+        for number, stable_id, name, fn, needs_segments in (
+            ("INV-11 exact", "INV-11-exact", "closure_exact", _inv11_exact_closure, False),
             (
                 "INV-12",
                 "INV-12",
                 "attributes_reparse",
                 lambda c: _inv12_attributes_reparse(c, sample),
+                True,  # it reads each segment's blob through `segments_all`
             ),
         ):
+            if needs_segments and not has_segments:
+                report.skipped.append(f"{number} ({name}): this database has no `segments` table")
+                continue
             try:
                 result = fn(con)
                 if stable_id == "INV-12":
