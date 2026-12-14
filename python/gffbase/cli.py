@@ -58,17 +58,29 @@ _DB_HELP = (
 
 
 def _open(path: str):
-    """Open a database, or build one in memory from an annotation file.
+    """Open a database read-only, or build one in memory from an annotation file.
 
     Unlike the upstream helper, this always returns a `FeatureDB`; there is no
     branch that hands back a path string.
+
+    Every command that calls this only reads. Opened writable, `gffbase stats`
+    took DuckDB's exclusive lock -- no other process could open the file while
+    it ran -- and upgraded a v1 file in place as a side effect. A v1 file now
+    opens in its compatibility mode, with a note saying how to upgrade it.
     """
     from gffbase.create_db import create_db
     from gffbase.helpers import is_gff_db
     from gffbase.interface import FeatureDB
 
     if is_gff_db(path):
-        return FeatureDB(path)
+        db = FeatureDB(path, read_only=True)
+        if db._v1_shim:
+            print(
+                f"note: {path} uses database schema v1, so it was opened read-only in "
+                f"compatibility mode. `gffbase migrate {path}` upgrades it in place.",
+                file=sys.stderr,
+            )
+        return db
     return create_db(path, ":memory:", merge_strategy="merge", verbose=False)
 
 
