@@ -44,6 +44,7 @@ CLI framework. gffbase adds no dependency for this.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections.abc import Callable
 
@@ -255,23 +256,35 @@ def cmd_validate(args) -> int:
     from gffbase.validate import validate_db
 
     db = _open(args.db)
-    report = validate_db(db, level=args.level)
+    # Every violation is printed in full below. The validator also logs each
+    # one, and with no logging configured that copy reached stderr a second
+    # time through logging's last-resort handler.
+    validate_log = logging.getLogger("gffbase.validate")
+    was_disabled = validate_log.disabled
+    validate_log.disabled = True
+    try:
+        report = validate_db(db, level=args.level)
+    finally:
+        validate_log.disabled = was_disabled
+
+    # A check that found violations was still *checked*, so it is in
+    # `report.checked` too; printing it as `ok` contradicted its own ERROR or
+    # WARN line. `ok` means the invariant held.
+    violated = {f"{v.invariant} ({v.name})" for v in report.violations}
     for name in report.checked:
-        print(f"ok      {name}")
+        if name not in violated:
+            print(f"ok      {name}")
     for name in report.skipped:
         print(f"skipped {name}")
 
     # Errors and warnings are reported separately because they mean different
     # things: an error is a broken invariant, a warning is something the data
-    # does that is legal but suspect. Only errors fail by default.
-    for violation in report.errors:
-        print(
-            f"ERROR   {violation.invariant} ({violation.name}): {violation.detail}", file=sys.stderr
-        )
-    for violation in report.warnings:
-        print(
-            f"WARN    {violation.invariant} ({violation.name}): {violation.detail}", file=sys.stderr
-        )
+    # does that is legal but suspect. Only errors fail by default. Each line
+    # carries the row count and example rows; continuation lines are indented
+    # under the message.
+    for label, violations in (("ERROR   ", report.errors), ("WARN    ", report.warnings)):
+        for violation in violations:
+            print(label + str(violation).replace("\n", "\n" + " " * len(label)), file=sys.stderr)
 
     summary = (
         f"{len(report.checked)} invariants checked, "

@@ -28,6 +28,8 @@ not only in a message.
 
 from __future__ import annotations
 
+import logging
+import re
 from pathlib import Path
 
 import gffbase
@@ -348,6 +350,28 @@ def test_validate_reports_a_corrupt_database(db_path, capsys):
     assert "no_orphan_attributes" in err
     assert "1 error(s), 1 warning(s)" in err
     assert code == 1
+
+
+def test_validate_prints_ok_only_for_the_invariants_that_held(db_path, capsys, caplog):
+    """A check that found violations was still checked, but printing it as
+    `ok` contradicted its own ERROR line. Each problem is printed once -- with
+    its row count and example rows, not a second time through the logger."""
+    _corrupt(db_path)
+    code, out, err = run(capsys, "validate", db_path)
+    assert code == 1
+    ok_lines = [line for line in out.splitlines() if line.startswith("ok      ")]
+    assert "ok      INV-1 (unique_ids)" in ok_lines
+    assert not [line for line in ok_lines if "edges_resolve" in line]
+    assert not [line for line in ok_lines if "no_orphan_attributes" in line]
+    checked = int(re.search(r"(\d+) invariants checked", err).group(1))
+    assert len(ok_lines) == checked - 2
+
+    assert re.search(r"^WARN    INV-6 \(edges_resolve\): .+ \[1 row\(s\)\]$", err, re.M)
+    assert re.search(r"^ERROR   INV-15 \(no_orphan_attributes\): .+ \[2 row\(s\)\]$", err, re.M)
+    assert re.search(r"^ {10}e\.g\. \('t1', 'e1', 'child'\)$", err, re.M)
+    assert err.count("edges_resolve") == 1
+    assert not [r for r in caplog.records if r.name == "gffbase.validate"]
+    assert not logging.getLogger("gffbase.validate").disabled
 
 
 def test_validate_strict_fails_on_warnings(db_path, capsys):
