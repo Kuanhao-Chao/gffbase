@@ -263,7 +263,9 @@ A GFFBase database is a DuckDB file, and DuckDB 2 changed the file format.
   it under DuckDB 2, with ``create_db(..., force=True)``, makes a DuckDB 2 file.
 
 To move a database between environments on different DuckDB lines, build it
-under the older one.
+under the older one. DuckDB's ``storage_compatibility_version`` setting does not
+help from GFFBase: it governs files created after it is set, and ``create_db``
+applies ``pragmas=`` after it has created the file.
 
 DuckDB 2.0.0 is excluded from GFFBase's requirements: it could miss rows
 holding NULL values when filtering tables in files DuckDB 1.x wrote, which
