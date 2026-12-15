@@ -279,6 +279,26 @@ def cmd_validate(args) -> int:
     finally:
         validate_log.disabled = was_disabled
 
+    if args.format == "json":
+        # stdout carries the document and nothing else, so it can be piped
+        # straight into a parser; notes and the summary stay on stderr.
+        print(report.to_json(strict=args.strict))
+    else:
+        _print_validation(report)
+
+    summary = (
+        f"{len(report.checked)} invariants checked, "
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)"
+    )
+    print(summary, file=sys.stderr)
+    if report.errors:
+        return 1
+    if report.warnings and args.strict:
+        return 1
+    return 0
+
+
+def _print_validation(report) -> None:
     # A check that found violations was still *checked*, so it is in
     # `report.checked` too; printing it as `ok` contradicted its own ERROR or
     # WARN line. `ok` means the invariant held.
@@ -297,17 +317,6 @@ def cmd_validate(args) -> int:
     for label, violations in (("ERROR   ", report.errors), ("WARN    ", report.warnings)):
         for violation in violations:
             print(label + str(violation).replace("\n", "\n" + " " * len(label)), file=sys.stderr)
-
-    summary = (
-        f"{len(report.checked)} invariants checked, "
-        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)"
-    )
-    print(summary, file=sys.stderr)
-    if report.errors:
-        return 1
-    if report.warnings and args.strict:
-        return 1
-    return 0
 
 
 def cmd_migrate(args) -> int:
@@ -440,6 +449,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict",
         action="store_true",
         help="Exit non-zero on warnings too, not only on errors",
+    )
+    p.add_argument(
+        "--format",
+        default="text",
+        choices=["text", "json"],
+        help="text, or one JSON document on stdout (schema gffbase.validation/1)",
     )
 
     p = add("migrate", cmd_migrate, "Upgrade a schema v1 database in place (gffbase only).")

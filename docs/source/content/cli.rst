@@ -244,6 +244,7 @@ set-based query, so it is fast enough to run in CI.
    gffbase validate annotations.duckdb
    gffbase validate annotations.duckdb --level fast
    gffbase validate annotations.duckdb --strict
+   gffbase validate annotations.duckdb --format json > report.json
 
 Errors and warnings are reported separately because they mean different
 things: an error is a broken invariant, a warning is something the data does
@@ -267,6 +268,63 @@ and a summary line closes the run:
    WARN    INV-6 (edges_resolve): edge endpoint does not resolve to a feature [1 row(s)]
              e.g. ('t1', 'e1', 'child')
    17 invariants checked, 1 error(s), 1 warning(s)
+
+.. _cli--validate-json:
+
+Machine-readable output
+^^^^^^^^^^^^^^^^^^^^^^^
+
+``--format json`` prints the report as one JSON document on stdout, and nothing
+else there: notes and the summary line stay on stderr, and the exit status is
+the same as in text form. From Python, ``ValidationReport.to_dict()`` and
+``to_json()`` return the same document. Its ``schema`` is
+``gffbase.validation/1``; a field may be added under that name, but none changes
+meaning or goes away without a new one.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Field
+     - Meaning
+   * - ``schema``
+     - ``"gffbase.validation/1"``
+   * - ``gffbase``
+     - The GFFBase version that ran the checks
+   * - ``duckdb``
+     - The DuckDB version they ran under
+   * - ``database``
+     - The database file's path, or ``null`` for an in-memory database, which is
+       what validating an annotation file checks
+   * - ``level``
+     - ``"fast"`` or ``"full"``
+   * - ``strict``
+     - Whether warnings fail the run, as ``--strict`` makes them
+   * - ``ok``
+     - ``true`` when no invariant failed at ``error`` severity
+   * - ``passed``
+     - What the exit status says: ``ok``, and under ``strict`` no warnings either
+   * - ``summary``
+     - How many invariants were ``checked``, how many ``errors`` and
+       ``warnings`` were found, and how many checks were ``skipped``
+   * - ``checked``
+     - Each invariant that ran: ``id``, ``invariant``, ``name``, and ``status``,
+       which is ``"ok"``, ``"error"`` or ``"warning"``
+   * - ``skipped``
+     - Each invariant that did not run: ``id``, ``invariant``, ``name`` and the
+       ``reason``
+   * - ``attributes``
+     - Under ``--level full``, how many features have a stored attribute blob
+       (``eligible``) and how many of those were re-parsed (``checked``);
+       ``null`` otherwise
+   * - ``violations``
+     - Each invariant that did not hold: ``id``, ``invariant``, ``name``,
+       ``severity``, ``count`` -- every offending row -- ``detail``, and up to
+       five ``examples``, each a list of column values
+
+``id`` is the stable identifier, such as ``INV-11-exact``; ``invariant`` is the
+label the text report prints, such as ``INV-11 exact``. An example value JSON
+has no type for is written as a string, bytes in hexadecimal.
 
 .. _cli--migrate:
 

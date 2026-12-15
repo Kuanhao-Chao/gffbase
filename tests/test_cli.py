@@ -29,6 +29,7 @@ not only in a message.
 from __future__ import annotations
 
 import gzip
+import json
 import logging
 import re
 import shutil
@@ -391,6 +392,42 @@ def test_validate_strict_is_still_green_on_a_healthy_database(db_path, capsys):
     code, _out, err = run(capsys, "validate", db_path, "--strict")
     assert code == 0
     assert "0 error(s), 0 warning(s)" in err
+
+
+def test_validate_json_puts_one_document_and_nothing_else_on_stdout(db_path, capsys):
+    code, out, err = run(capsys, "validate", db_path, "--format", "json")
+    assert code == 0
+    doc = json.loads(out)
+    assert doc["schema"] == "gffbase.validation/1"
+    assert (doc["ok"], doc["passed"], doc["strict"], doc["level"]) == (True, True, False, "full")
+    assert Path(doc["database"]).resolve() == Path(db_path).resolve()
+    assert "ok      INV-" not in out
+    assert "0 error(s), 0 warning(s)" in err
+
+
+@pytest.mark.parametrize(("flags", "code"), [((), 1), (("--strict",), 1)])
+def test_validate_json_keeps_the_exit_status_on_a_corrupt_database(db_path, capsys, flags, code):
+    _corrupt(db_path)
+    status, out, err = run(capsys, "validate", db_path, "--format", "json", *flags)
+    assert status == code
+    doc = json.loads(out)
+    assert doc["ok"] is False and doc["passed"] is False
+    assert {"INV-6", "INV-15"} <= {v["id"] for v in doc["violations"]}
+    assert "ERROR   INV-15" not in err, "the violations are in the document"
+    assert "1 error(s), 1 warning(s)" in err
+
+
+def test_validate_json_strict_fails_a_warning_only_database(db_path, capsys):
+    from gffbase.interface import FeatureDB
+
+    db = FeatureDB(db_path)
+    db.conn.execute("INSERT INTO edges VALUES ('ghost', 'e1')")
+    db.conn.execute("INSERT INTO closure VALUES ('ghost', 'e1', 1)")
+    db.conn.close()
+    lenient = run(capsys, "validate", db_path, "--format", "json")
+    strict = run(capsys, "validate", db_path, "--format", "json", "--strict")
+    assert lenient[0] == 0 and json.loads(lenient[1])["passed"] is True
+    assert strict[0] == 1 and json.loads(strict[1])["passed"] is False
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,10 @@ abutting segments, for instance, occur in files people actually ship.
 
 from __future__ import annotations
 
+import json
 import logging
+import math
+import re
 from dataclasses import dataclass, field
 
 from duckdb import Error as DuckDBError
@@ -54,6 +57,35 @@ LEVELS = ("fast", "full")
 #: from, few enough that a database with a million broken rows does not
 #: produce a million-line report.
 _EXAMPLE_LIMIT = 5
+
+#: The name and version of the JSON document `ValidationReport.to_dict`
+#: returns and ``gffbase validate --format json`` prints. A field may be added
+#: under this name; none changes meaning or goes away without a new one.
+JSON_SCHEMA = "gffbase.validation/1"
+
+#: "INV-6 (edges_resolve)", as `ValidationReport.checked` holds it, and the
+#: same followed by ": <reason>", as `ValidationReport.skipped` does.
+_LABEL = re.compile(r"(?P<invariant>.+?) \((?P<name>[^()]*)\)(?:: (?P<reason>.*))?", re.S)
+
+
+def _stable_id(invariant: str) -> str:
+    """The identifier `checked_ids` uses: "INV-11 exact" -> "INV-11-exact"."""
+    return invariant.replace(" ", "-")
+
+
+def _jsonable(value):
+    """An example value as JSON has it; one JSON has no type for, as a string."""
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, list | tuple):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, bytes | bytearray | memoryview):
+        return bytes(value).hex()
+    return str(value)
 
 
 @dataclass(frozen=True)
@@ -89,6 +121,8 @@ class ValidationReport:
     attribute_eligible: int | None = None
     #: INV-12 candidates actually re-parsed after applying ``sample``.
     attribute_checked: int | None = None
+    #: The database file's path, as DuckDB reports it; ``None`` in memory.
+    database: str | None = None
 
     @property
     def errors(self) -> list[Violation]:
@@ -111,6 +145,96 @@ class ValidationReport:
         if not self.violations:
             return f"validate({self.level}): {len(self.checked)} invariants held"
         return f"validate({self.level}): " + "; ".join(str(v) for v in self.violations)
+
+    def to_dict(self, *, strict: bool = False) -> dict:
+        """The report as data `json.dumps` accepts: the
+        ``gffbase.validation/1`` document ``gffbase validate --format json``
+        prints. Its fields are described on the CLI page, under
+        "Machine-readable output".
+
+        `strict` is whether warnings fail, as ``--strict`` makes them. It
+        decides ``passed``, which is what the command's exit status says;
+        ``ok`` is the same as `ok` here.
+        """
+        import duckdb
+
+        from gffbase import __version__
+
+        status: dict[str, str] = {}
+        for violation in self.violations:
+            status.setdefault(_stable_id(violation.invariant), violation.severity)
+
+        checked = []
+        for index, label in enumerate(self.checked):
+            match = _LABEL.fullmatch(label)
+            invariant, name = (match["invariant"], match["name"]) if match else (label, None)
+            check_id = (
+                self.checked_ids[index] if index < len(self.checked_ids) else _stable_id(invariant)
+            )
+            checked.append(
+                {
+                    "id": check_id,
+                    "invariant": invariant,
+                    "name": name,
+                    "status": status.get(check_id, "ok"),
+                }
+            )
+
+        skipped = []
+        for label in self.skipped:
+            match = _LABEL.fullmatch(label)
+            if match and match["reason"] is not None:
+                skipped.append(
+                    {
+                        "id": _stable_id(match["invariant"]),
+                        "invariant": match["invariant"],
+                        "name": match["name"],
+                        "reason": match["reason"],
+                    }
+                )
+            else:
+                skipped.append({"id": None, "invariant": None, "name": None, "reason": label})
+
+        attributes = None
+        if self.attribute_eligible is not None or self.attribute_checked is not None:
+            attributes = {"eligible": self.attribute_eligible, "checked": self.attribute_checked}
+
+        return {
+            "schema": JSON_SCHEMA,
+            "gffbase": __version__,
+            "duckdb": duckdb.__version__,
+            "database": self.database,
+            "level": self.level,
+            "strict": strict,
+            "ok": self.ok,
+            "passed": self.ok and not (strict and self.warnings),
+            "summary": {
+                "checked": len(self.checked),
+                "errors": len(self.errors),
+                "warnings": len(self.warnings),
+                "skipped": len(self.skipped),
+            },
+            "checked": checked,
+            "skipped": skipped,
+            "attributes": attributes,
+            "violations": [
+                {
+                    "id": _stable_id(violation.invariant),
+                    "invariant": violation.invariant,
+                    "name": violation.name,
+                    "severity": violation.severity,
+                    "count": violation.count,
+                    "detail": violation.detail,
+                    "examples": [_jsonable(example) for example in violation.examples],
+                }
+                for violation in self.violations
+            ],
+        }
+
+    def to_json(self, *, strict: bool = False, indent: int | None = 2) -> str:
+        """`to_dict` as JSON text: strict JSON, ASCII-only, so it survives any
+        console or pipe encoding."""
+        return json.dumps(self.to_dict(strict=strict), indent=indent, allow_nan=False)
 
     def raise_for_status(self) -> None:
         """Raise if any invariant failed at `error` severity."""
@@ -713,7 +837,14 @@ def validate_db(
         raise ValueError("sample must be a non-negative integer or None")
 
     con = db.conn if hasattr(db, "conn") else db
-    report = ValidationReport(level=level)
+    report = ValidationReport(
+        level=level,
+        database=scalar_or(
+            con,
+            "SELECT path FROM duckdb_databases() WHERE database_name = current_database()",
+            None,
+        ),
+    )
 
     has_segments = _has_table(con, "segments")
     has_bbox = _has_column(con, "features", "bbox")

@@ -37,9 +37,6 @@ Priority 1: speed, memory and trust
   and build identity in database metadata. Acceptance: a database can explain
   exactly which bytes and implementation created it.
 
-- **Machine-readable validation.** Add stable JSON output to the Python and CLI
-  interfaces, including invariant IDs, severity, counts, and bounded examples.
-
 .. _roadmap--priority-2-set-based-workflows:
 
 Priority 2: set-based workflows

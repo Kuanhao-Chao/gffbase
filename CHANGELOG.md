@@ -7,6 +7,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- **Machine-readable validation.** `gffbase validate --format json` prints the
+  report as one JSON document on stdout, schema `gffbase.validation/1`. It
+  lists every invariant checked, with a stable id and its status; every check
+  skipped, with the reason; and every violation, with its severity, row count,
+  detail and up to five example rows. It also records the GFFBase and DuckDB
+  versions and whether the run passed, as the exit status reports it. Notes
+  and the summary line stay on stderr, and the exit status is unchanged.
+  `ValidationReport.to_dict()` and `to_json()` return the same document from
+  Python. The CLI page lists its fields.
+
 ### Changed
 
 - **Database files built under DuckDB 2 open under DuckDB 1.x too.** Under
