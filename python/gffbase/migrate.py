@@ -407,6 +407,7 @@ def _repoint_relations(con) -> bool:
         f"SELECT COUNT(*) FROM closure WHERE ancestor IN ({moved}) OR descendant IN ({moved})",
     )
     if stale_edges:
+        con.execute("DROP TABLE IF EXISTS __coalesce_edges")
         con.execute(
             """
             CREATE TEMP TABLE __coalesce_edges AS

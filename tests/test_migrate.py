@@ -359,6 +359,19 @@ def test_coalescing_leaves_no_relation_naming_a_fused_away_id(v1_db):
     assert db._closure_max_depth == 2
 
 
+def test_coalescing_tolerates_a_leftover_staging_table(v1_db):
+    """Inside a transaction the caller owns, a failed coalesce is the
+    caller's to roll back -- and a caller that commits instead leaves the
+    connection's temp tables behind. The next coalesce must not trip on them:
+    each one is dropped before it is created, `__coalesce_edges` included."""
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    db.conn.execute("CREATE TEMP TABLE __coalesce_edges AS SELECT 'p' AS parent, 'c' AS child")
+    assert coalesce_multipart(db) == 1
+    assert _ghost_relations(db) == {}
+    assert not validate_db(db, level="full").violations
+
+
 def test_coalescing_repoints_relations_at_rows_a_conflict_split_renamed(tmp_path):
     """Under `on_multipart_conflict="split"` the resolve pass also RENAMES
     rows. The start_codon below shares `ID=x` with a CDS run; it is split off
