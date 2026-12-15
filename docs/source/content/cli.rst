@@ -67,12 +67,15 @@ Of the twelve commands ``gffutils-cli`` defines, **five work**:
      - not provided
    * - —
      - —
+     - ``stats`` (gffbase only)
+   * - —
+     - —
      - ``validate`` (gffbase only)
    * - —
      - —
      - ``migrate`` (gffbase only)
 
-Two conventions hold throughout:
+Three conventions hold throughout:
 
 **Feature output goes to stdout; progress goes to stderr.** So
 ``gffbase rmdups in.gff > out.gff`` produces a valid file. (``gffutils-cli rmdups``
@@ -82,6 +85,13 @@ is writing.)
 **A command that could not do what was asked says so in its exit status**, not
 only in a message — ``fetch`` returns 1 when an id is missing, and
 ``validate --strict`` returns 1 on any violation.
+
+**A command that only reads opens the database read-only.** ``fetch``,
+``children``, ``parents``, ``region``, ``search``, ``stats`` and ``validate``
+never change the file and do not lock other readers out, so any number of them
+can run on one database at once. A schema v1 database opens in compatibility
+mode, with a note on stderr, instead of being upgraded; ``gffbase migrate``
+upgrades it.
 
 ----
 
@@ -240,12 +250,23 @@ things: an error is a broken invariant, a warning is something the data does
 that is legal but suspect. **Only errors fail by default**; ``--strict`` fails on
 warnings too, which is the form to use in CI.
 
+Each invariant that held is an ``ok`` line on stdout. Each that did not is
+printed once, on stderr, with how many rows break it and up to five of them,
+and a summary line closes the run:
+
 ::
 
+   $ gffbase validate annotations.duckdb --level fast
    ok      INV-1 (unique_ids)
    ok      INV-2 (no_orphan_segments)
    ...
-   fast validation complete, 0 error(s), 0 warning(s)
+   ok      INV-16 (gtf_hierarchy_coherent)
+   ERROR   INV-15 (no_orphan_attributes): attribute rows whose feature no longer exists [2 row(s)]
+             e.g. ('e1', 'ID', 'e1')
+                  ('e1', 'Parent', 't1')
+   WARN    INV-6 (edges_resolve): edge endpoint does not resolve to a feature [1 row(s)]
+             e.g. ('t1', 'e1', 'child')
+   17 invariants checked, 1 error(s), 1 warning(s)
 
 .. _cli--migrate:
 
@@ -261,7 +282,8 @@ Upgrades a schema v1 database in place, in one transaction, idempotently.
 
 The migration proper is **structural**: it changes no query result, which is
 what makes it safe to run unasked (and ``FeatureDB`` does run it automatically
-when it opens a v1 database).
+when it opens a v1 database writable; the read commands, which open it
+read-only, leave it at v1).
 
 ``--coalesce`` is a separate, opt-in second step that re-fuses the rows v1's
 ``create_unique`` split apart — turning what were N features into one. That

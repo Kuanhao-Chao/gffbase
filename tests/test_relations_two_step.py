@@ -15,11 +15,10 @@ import os
 import pytest
 from gffbase import create_db
 
-DATA = os.environ.get("GFFBASE_GFFUTILS_DATA", "/ccb/salz3/kh.chao/gffutils/gffutils/test/data")
-FIXTURES = sorted(
-    f
-    for f in (os.listdir(DATA) if os.path.isdir(DATA) else [])
-    if f.endswith((".gff", ".gff3", ".gtf", ".txt")) and "fasta" not in f
+from tests.parity.differential import oracle_corpus
+
+DATA, FIXTURES = oracle_corpus(
+    lambda f: f.endswith((".gff", ".gff3", ".gtf", ".txt")) and "fasta" not in f
 )
 
 

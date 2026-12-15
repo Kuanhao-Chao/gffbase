@@ -62,7 +62,13 @@ dependencies = [
     # comment here used to cite that job before it existed. Both projects
     # dropped Python 3.9 before these releases, so a single dependency set
     # covers the whole supported 3.10-3.14 range with no environment markers.
-    "duckdb>=1.4.1",
+    #
+    # `!=2.0.0`: DuckDB 2.0.0 could miss rows holding NULL values when
+    # filtering tables in files DuckDB 1.x wrote -- every gffbase database
+    # built under DuckDB 1.x -- and 2.0.1 fixed it (duckdb#28355). `import
+    # gffbase` warns if 2.0.0 is installed anyway. No upper bound: CI tests
+    # the 1.x and 2.x lines in cells of their own.
+    "duckdb>=1.4.1,!=2.0.0",
     "pyarrow>=18.1",
 ]
 
@@ -348,6 +354,17 @@ module = [
     "Bio.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# gffbase never imports numpy; the optional libraries above do. numpy >= 2.5
+# ships stubs written in 3.12 syntax (`type X = ...`), which mypy refuses to
+# parse while targeting 3.10 -- so `mypy` failed on any machine with a recent
+# numpy installed (CI's lint job has none). Skipping numpy's stubs leaves every
+# gffbase module fully checked. numpy ships `.pyi` stubs, and `follow_imports`
+# applies to stubs only together with `follow_imports_for_stubs`.
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
 
 [tool.ruff]
 line-length = 100

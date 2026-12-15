@@ -41,7 +41,19 @@ from typing import Any, Union
 
 import duckdb
 
-from gffbase._dbutil import apply_settings, default_threads, in_transaction, scalar, scalar_or
+from gffbase._dbutil import (
+    apply_settings,
+    connect,
+    default_threads,
+    fetch_one,
+    in_transaction,
+    register,
+    scalar,
+    scalar_or,
+    to_arrow,
+    to_pandas,
+    to_polars,
+)
 from gffbase.exceptions import (
     ClosedDatabaseError,
     FeatureNotFoundError,
@@ -473,7 +485,7 @@ class FeatureDB:
                     f"no such database: {self.dbfn}. read_only=True cannot create one; "
                     "build it with create_db() first."
                 )
-            self.conn = duckdb.connect(self.dbfn, read_only=self._read_only)
+            self.conn = connect(self.dbfn, read_only=self._read_only)
             self._owns_conn = True if _own_conn is None else bool(_own_conn)
             # A connection this handle opened gets gffbase's thread default,
             # as an ingest's does; one the caller passed in keeps theirs.
@@ -543,8 +555,9 @@ class FeatureDB:
             self._closure_max_depth = int(cmd_meta)
         else:
             try:
-                row = self.conn.execute("SELECT MAX(depth) FROM closure").fetchone()
-                self._closure_max_depth = int(row[0]) if row and row[0] is not None else 0
+                self._closure_max_depth = int(
+                    scalar_or(self.conn, "SELECT MAX(depth) FROM closure", 0)
+                )
             except duckdb.Error:
                 self._closure_max_depth = 0
 
@@ -915,9 +928,9 @@ class FeatureDB:
         # v1 shim database -- which has no such column -- still answers, and so
         # the overwhelmingly common single-segment lookup costs no extra query.
         extra = ", n_segments" if self._n_multipart else ""
-        row = self.conn.execute(
-            f"SELECT {_SELECT_FEATURE}{extra} FROM features WHERE id = ?", [target_id]
-        ).fetchone()
+        row = fetch_one(
+            self.conn, f"SELECT {_SELECT_FEATURE}{extra} FROM features WHERE id = ?", [target_id]
+        )
         if row is None:
             raise FeatureNotFoundError(target_id)
         if not extra:
@@ -934,10 +947,10 @@ class FeatureDB:
     def __contains__(self, key) -> bool:
         self._require_open("query")
         target_id = key.id if isinstance(key, Feature) else key
-        row = self.conn.execute(
-            "SELECT 1 FROM features WHERE id = ? LIMIT 1", [target_id]
-        ).fetchone()
-        return row is not None
+        return (
+            fetch_one(self.conn, "SELECT 1 FROM features WHERE id = ? LIMIT 1", [target_id])
+            is not None
+        )
 
     # ------------------------------------------------------------------
     # Counts and distinct-value iterators
@@ -1570,7 +1583,7 @@ class FeatureDB:
                 "query_end": [r[3] for r in rows],
             }
         )
-        self.conn.register("__staging_regions", regions_table)
+        register(self.conn, "__staging_regions", regions_table)
         try:
             # The R-tree path uses the seqid_y-encoded envelope so that
             # DuckDB's spatial index segregates chromosomes.
@@ -1996,40 +2009,43 @@ class FeatureDB:
         return out
 
     def _materialize_batched(self, sql: str, params: list, *, format: str):
-        """Execute `sql` and return the result in the requested shape.
+        """Run `sql` and return the result as Arrow, pandas or polars.
 
-        DuckDB's `fetch_arrow_table()` is a zero-copy hand-off — the
-        returned `pyarrow.Table` shares the same Arrow buffers DuckDB uses
-        internally, with no per-row Python boundary crossings.
+        The format, and the optional library it needs, are checked before the
+        query runs: a refusal after it would leave the result open, which on
+        DuckDB 2 makes the connection refuse `register()` until it is read.
+
+        Arrow comes straight from DuckDB's result as one `pyarrow.Table` --
+        no Python object per row (`_dbutil.to_arrow`). pandas is DuckDB's own
+        conversion; polars is built from the Arrow table, as DuckDB's `pl()`
+        was before 2.0 removed it from `execute()` results.
         """
         self._require_open("query")
-        cur = self.conn.execute(sql, params)
         fmt = format.lower()
-        if fmt == "arrow":
-            # DuckDB ≥ 1.0 prefers `to_arrow_table()`; fall back to the older
-            # `fetch_arrow_table()` for environments pinning ≤ 0.10.
-            return (
-                getattr(cur, "to_arrow_table", cur.fetch_arrow_table)()
-                if hasattr(cur, "to_arrow_table")
-                else cur.fetch_arrow_table()
-            )
+        if fmt not in ("arrow", "df", "pandas", "polars"):
+            raise ValueError(f"format must be one of 'arrow' | 'df' | 'polars'; got {format!r}")
         if fmt in ("df", "pandas"):
             try:
-                return cur.df()
-            except ModuleNotFoundError as e:  # pragma: no cover - optional pandas/polars absent
+                import pandas  # noqa: F401 - availability check only
+            except ImportError as e:
                 raise ImportError(
                     "format='df' requires the optional pandas package "
                     "(pip install 'gffbase[pandas]')"
                 ) from e
-        if fmt == "polars":
+        elif fmt == "polars":
             try:
-                return cur.pl()  # DuckDB >=1.0 returns a polars.DataFrame
-            except ModuleNotFoundError as e:  # pragma: no cover - optional pandas/polars absent
+                import polars  # noqa: F401 - availability check only
+            except ImportError as e:
                 raise ImportError(
                     "format='polars' requires the optional polars package "
                     "(pip install 'gffbase[polars]')"
                 ) from e
-        raise ValueError(f"format must be one of 'arrow' | 'df' | 'polars'; got {format!r}")
+        result = self.conn.execute(sql, params)
+        if fmt == "arrow":
+            return to_arrow(result)
+        if fmt == "polars":
+            return to_polars(result)
+        return to_pandas(result)
 
     def _empty_batched_result(self, format: str, direction: str, explode_segments: bool = False):
         """Return a properly-typed empty result when the input id list is
@@ -2448,8 +2464,7 @@ class FeatureDB:
         database had before the write. The `meta` rows are updated too, so a
         handle opened later agrees with this one.
         """
-        row = self.conn.execute("SELECT MAX(depth) FROM closure").fetchone()
-        self._closure_max_depth = int(row[0]) if row and row[0] is not None else 0
+        self._closure_max_depth = int(scalar_or(self.conn, "SELECT MAX(depth) FROM closure", 0))
         updates = [("closure_max_depth", str(self._closure_max_depth))]
 
         # A v1 database has no `n_segments` column, and shim mode pins

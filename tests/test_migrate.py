@@ -39,6 +39,7 @@ import duckdb
 import pytest
 from gffbase import FeatureDB, SchemaVersionError, create_db
 from gffbase.migrate import coalesce_multipart, migrate_v1_to_v2
+from gffbase.validate import validate_db
 
 V1_DIR = Path(__file__).parent / "data" / "v1"
 V1_SOURCE = V1_DIR / "schema_v1_source.gff3"
@@ -316,6 +317,84 @@ def test_coalescing_reaches_the_same_state_as_a_native_strict_ingest(v1_db):
             'SELECT feature_id, seg_idx, start, "end", frame FROM segments ORDER BY feature_id, seg_idx'
         ).fetchall()
     )
+    # The relations too. Leaving these out is how fusing `cds1_1` away while
+    # its v1 edge and closure rows stayed behind went unnoticed.
+    for sql in (
+        "SELECT parent, child FROM edges ORDER BY ALL",
+        "SELECT ancestor, descendant, depth FROM closure ORDER BY ALL",
+    ):
+        assert migrated.conn.execute(sql).fetchall() == native.conn.execute(sql).fetchall(), sql
+
+
+def _ghost_relations(db) -> dict:
+    """Relation rows naming an id that is not a feature, per table."""
+    found = {}
+    for table, a, b in (
+        ("edges", "parent", "child"),
+        ("closure", "ancestor", "descendant"),
+        ("relations_compat", "parent", "child"),
+    ):
+        rows = db.conn.execute(
+            f"SELECT {a}, {b} FROM {table} WHERE {a} NOT IN (SELECT id FROM features) "
+            f"OR {b} NOT IN (SELECT id FROM features) ORDER BY ALL"
+        ).fetchall()
+        if rows:
+            found[table] = rows
+    return found
+
+
+def test_coalescing_leaves_no_relation_naming_a_fused_away_id(v1_db):
+    """v1 built `edges` and `closure` from the split ids, and fusing `cds1_1`
+    into `cds1` left `('t1', 'cds1_1')` behind. The query API never showed it
+    -- it looks each id up again -- but `relations_compat`, `execute()` and
+    `export_sqlite()` did, and full validation warned (INV-6)."""
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    coalesce_multipart(db)
+    assert _ghost_relations(db) == {}
+    report = validate_db(db, level="full")
+    assert not report.violations, [str(v) for v in report.violations]
+    meta = dict(db.conn.execute("SELECT key, value FROM meta").fetchall())
+    assert meta["closure_max_depth"] == "2"
+    assert db._closure_max_depth == 2
+
+
+def test_coalescing_tolerates_a_leftover_staging_table(v1_db):
+    """Inside a transaction the caller owns, a failed coalesce is the
+    caller's to roll back -- and a caller that commits instead leaves the
+    connection's temp tables behind. The next coalesce must not trip on them:
+    each one is dropped before it is created, `__coalesce_edges` included."""
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    db.conn.execute("CREATE TEMP TABLE __coalesce_edges AS SELECT 'p' AS parent, 'c' AS child")
+    assert coalesce_multipart(db) == 1
+    assert _ghost_relations(db) == {}
+    assert not validate_db(db, level="full").violations
+
+
+def test_coalescing_repoints_relations_at_rows_a_conflict_split_renamed(tmp_path):
+    """Under `on_multipart_conflict="split"` the resolve pass also RENAMES
+    rows. The start_codon below shares `ID=x` with a CDS run; it is split off
+    and renamed `x_2` -> `x_3`. Its edge has to follow it -- not stay on
+    `x_2`, where `children("t1")` lost the feature, and not move to `x` by
+    way of the old `raw_id`, which would make it part of the CDS."""
+    src = tmp_path / "s.gff3"
+    src.write_text(
+        "##gff-version 3\n"
+        "chr1\trs\tmRNA\t1\t1000\t.\t+\t.\tID=t1\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x;Parent=t1\n"
+        "chr1\trs\tCDS\t300\t400\t.\t+\t0\tID=x;Parent=t1\n"
+        "chr1\trs\tstart_codon\t800\t900\t.\t+\t0\tID=x;Parent=t1\n"
+    )
+    path = tmp_path / "db.duckdb"
+    create_db(str(src), str(path), merge_strategy="create_unique").conn.close()
+    db = FeatureDB(str(path))
+    assert coalesce_multipart(db, on_multipart_conflict="split") == 1
+    kids = sorted((f.featuretype, f.n_segments) for f in db.children("t1", level=1))
+    assert kids == [("CDS", 2), ("start_codon", 1)]
+    assert _ghost_relations(db) == {}
+    report = validate_db(db, level="full")
+    assert not report.violations, [str(v) for v in report.violations]
 
 
 def test_coalescing_makes_the_multipart_feature_readable_as_one(v1_db):
@@ -410,3 +489,41 @@ def test_coalescing_respects_the_multipart_predicate(tmp_path):
     db = FeatureDB(str(path))
     with pytest.raises(MultipartConstraintError, match="featuretype differs"):
         coalesce_multipart(db)
+
+
+def test_a_refused_coalesce_leaves_the_database_as_it_was(tmp_path):
+    """One transaction, as the migration is. Before, each step committed on
+    its own, so a run refused by the predicate still left behind the
+    `raw_id`s reconstructed on the way to it."""
+    from gffbase import MultipartConstraintError
+
+    src = tmp_path / "s.gff3"
+    src.write_text(
+        "##gff-version 3\n"
+        "chr1\trs\tmRNA\t1\t1000\t.\t+\t.\tID=t1\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x;Parent=t1\n"
+        "chr1\trs\tstart_codon\t800\t900\t.\t+\t0\tID=x;Parent=t1\n"
+    )
+    path = tmp_path / "db.duckdb"
+    create_db(str(src), str(path), merge_strategy="create_unique").conn.close()
+    db = FeatureDB(str(path))
+    db.conn.execute("UPDATE features SET raw_id = NULL")  # as a migrated v1 file has it
+
+    def state():
+        return [
+            db.conn.execute(sql).fetchall()
+            for sql in (
+                'SELECT id, raw_id, start, "end", n_segments FROM features ORDER BY id',
+                "SELECT * FROM edges ORDER BY ALL",
+                "SELECT * FROM closure ORDER BY ALL",
+                "SELECT * FROM segments ORDER BY ALL",
+                "SELECT * FROM meta ORDER BY ALL",
+            )
+        ]
+
+    before = state()
+    with pytest.raises(MultipartConstraintError):
+        coalesce_multipart(db)
+    assert state() == before
+    # ...and the connection is usable, not stuck in an aborted transaction.
+    assert db["x"].featuretype == "CDS"

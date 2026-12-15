@@ -16,13 +16,12 @@ import pytest
 from gffbase import ingest, native_available
 from gffbase._options import IngestOptions
 
+from tests.parity.differential import oracle_corpus
+
 pytestmark = pytest.mark.skipif(not native_available(), reason="needs the native engine")
 
-DATA = os.environ.get("GFFBASE_GFFUTILS_DATA", "/ccb/salz3/kh.chao/gffutils/gffutils/test/data")
-FIXTURES = sorted(
-    f
-    for f in (os.listdir(DATA) if os.path.isdir(DATA) else [])
-    if not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
+DATA, FIXTURES = oracle_corpus(
+    lambda f: not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
 )
 
 OPTIONS = {

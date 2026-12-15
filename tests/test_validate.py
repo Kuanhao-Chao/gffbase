@@ -636,3 +636,25 @@ def test_the_report_reads_usefully(db):
     _set_envelope(db, "cds1", 100, 200)
     text = str(validate_db(db))
     assert "INV-5" in text and "envelope_exact" in text
+
+
+def test_full_validation_of_a_v1_file_skips_what_needs_segments(tmp_path):
+    """A v1 file opened read-only stays in compatibility mode, which has no
+    `segments` and no `segments_all`. INV-12 re-parses blobs per segment, so
+    it is skipped like the other segment checks -- it used to fail with
+    "check could not run" as an ERROR, on a database with nothing wrong."""
+    import gzip
+    import shutil
+
+    from gffbase import FeatureDB
+
+    path = tmp_path / "v1.duckdb"
+    v1 = Path(__file__).parent / "data" / "v1" / "schema_v1.duckdb.gz"
+    with gzip.open(v1, "rb") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    db = FeatureDB(str(path), read_only=True)
+    assert db._v1_shim
+    report = validate_db(db, level="full")
+    assert not report.violations, [str(v) for v in report.violations]
+    assert any(s.startswith("INV-12 (attributes_reparse)") for s in report.skipped)
+    assert "INV-11-exact" in report.checked_ids

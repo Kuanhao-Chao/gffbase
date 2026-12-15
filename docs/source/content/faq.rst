@@ -154,8 +154,9 @@ cheap enough for CI. ``gffbase stats`` summarises what is actually in it.
 Which Python versions are supported?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-3.10 through 3.14, one abi3 wheel per platform. DuckDB ≥ 1.4.1 and PyArrow
-≥ 18.1, and those floors are enforced by a CI job that installs exactly them.
+3.10 through 3.14, one abi3 wheel per platform. DuckDB ≥ 1.4.1 (except 2.0.0)
+and PyArrow ≥ 18.1; those floors are enforced by a CI job that installs exactly
+them, and CI also runs on DuckDB 1.5 and 2.x.
 → :doc:`Installation <installation>`
 
 .. _faq--how-do-i-cite-it:

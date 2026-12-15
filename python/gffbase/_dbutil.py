@@ -16,16 +16,29 @@
 # ---------------------------------------------------------------------------
 """Small shared helpers for talking to DuckDB.
 
-``fetchone()`` returns ``None`` when a query yields no rows, so the very common
-``con.execute(...).fetchone()[0]`` idiom raises ``TypeError: 'NoneType' object
-is not subscriptable`` instead of anything a caller can act on. These helpers
-make the no-row case explicit.
+Every query result gffbase reads, and every table it stages, goes through this
+module (`tests/test_duckdb_compat.py` enforces it), for two reasons:
+
+- **Reading to the end.** DuckDB 2.0 keeps an `execute()` result open until a
+  fetch comes back empty -- `fetchone()` on a one-row result does not get
+  there -- and while one is open the connection refuses `register()` and
+  relation reads (`ResourceInUseException`). DuckDB 1.x had no such rule. So
+  the helpers here read whole results, and a query that could match more than
+  one row says ``LIMIT 1`` itself.
+- **One API across versions.** DuckDB 2.0 removed `fetch_arrow_table()` and
+  `pl()` from `execute()` results; 1.4 has no `to_arrow_table()` there. The
+  converters below use whichever name the installed DuckDB has.
+
+The helpers also make the no-row case explicit: the old
+``con.execute(...).fetchone()[0]`` idiom raised ``TypeError: 'NoneType'
+object is not subscriptable`` instead of anything a caller can act on.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import warnings
 from typing import Any
 
 import duckdb
@@ -53,6 +66,26 @@ def default_threads() -> int:
     return max(1, min(DEFAULT_THREADS, os.cpu_count() or 1))
 
 
+def _execute(con: duckdb.DuckDBPyConnection, sql: str, params: list | None):
+    return con.execute(sql, params) if params is not None else con.execute(sql)
+
+
+def fetch_all(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None) -> list:
+    """Every row of `sql`. The result is read to its end."""
+    return _execute(con, sql, params).fetchall()
+
+
+def fetch_one(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None) -> Any:
+    """The first row of `sql` as a tuple, or ``None`` if there is none.
+
+    Reads the whole result rather than calling `fetchone()`, which leaves it
+    open on DuckDB 2 (see the module docstring). A query that can match more
+    than one row must say ``LIMIT 1`` itself.
+    """
+    rows = fetch_all(con, sql, params)
+    return rows[0] if rows else None
+
+
 def scalar(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None) -> Any:
     """Return the first column of the first row.
 
@@ -60,11 +93,10 @@ def scalar(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None)
     programming error for the aggregate queries this is used with (``COUNT(*)``
     and friends always produce exactly one row).
     """
-    row = con.execute(sql, params) if params is not None else con.execute(sql)
-    result = row.fetchone()
-    if result is None:
+    rows = fetch_all(con, sql, params)
+    if not rows:
         raise duckdb.Error(f"query returned no rows where exactly one was expected: {sql!r}")
-    return result[0]
+    return rows[0][0]
 
 
 def scalar_or(
@@ -79,11 +111,134 @@ def scalar_or(
     callers do not have to distinguish "no rows" from "one NULL row" -- for
     ``MAX(...)`` over an empty table those mean the same thing.
     """
-    row = con.execute(sql, params) if params is not None else con.execute(sql)
-    result = row.fetchone()
-    if result is None or result[0] is None:
+    rows = fetch_all(con, sql, params)
+    if not rows or rows[0][0] is None:
         return default
-    return result[0]
+    return rows[0][0]
+
+
+#: The start of the `UserWarning` DuckDB 2 raises for Arrow output from an
+#: `execute()` result.
+_DBAPI_ARROW_ADVISORY = "Arrow output on a DB-API result"
+
+
+def to_arrow(result):
+    """The rest of an `execute()` result as a `pyarrow.Table`, read to its end.
+
+    `to_arrow_table()` where DuckDB has it (1.5 on); 1.4 has only
+    `fetch_arrow_table()`, which 2.0 removed.
+
+    DuckDB 2 warns that Arrow output from an `execute()` result makes an extra
+    copy and recommends `con.sql(query).to_arrow_table()`. gffbase stays on
+    `execute()` deliberately: every batched query binds parameters, and with
+    parameters `con.sql()` materializes eagerly on 1.x. On MANE, a
+    5,000-anchor `children_batched` took 346 ms that way against 61 ms here
+    (and 87 against 70 ms on 2.0.1). The advisory is silenced at this one
+    call, nowhere else.
+    """
+    method = getattr(result, "to_arrow_table", None)
+    if method is None:  # DuckDB 1.4
+        return result.fetch_arrow_table()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=_DBAPI_ARROW_ADVISORY, category=UserWarning)
+        return method()
+
+
+def to_pandas(result):
+    """The rest of an `execute()` result as a pandas DataFrame, read to its end."""
+    return result.df()
+
+
+def to_polars(result):
+    """The rest of an `execute()` result as a polars DataFrame, read to its end.
+
+    Built from `to_arrow`, as DuckDB's own `pl()` was before 2.0 removed it
+    from `execute()` results.
+    """
+    import polars as pl
+
+    return pl.from_arrow(to_arrow(result))
+
+
+#: DuckDB 2's exception for a connection that still holds an unread result.
+#: 1.x has neither the rule nor the class, so this is empty there and the
+#: `except` below catches nothing.
+_RESOURCE_IN_USE: tuple[type[Exception], ...] = tuple(
+    cls for cls in (getattr(duckdb, "ResourceInUseException", None),) if cls is not None
+)
+
+
+def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
+    """`con.register(name, data)`, with DuckDB 2's open-result refusal explained.
+
+    gffbase reads every result it starts to its end, so when DuckDB 2 refuses
+    this, the open result is the caller's -- in practice a `FeatureDB.execute()`
+    result that was only partly read. DuckDB's own message cannot say that.
+    """
+    try:
+        con.register(name, data)
+    except _RESOURCE_IN_USE as exc:
+        raise type(exc)(
+            f"gffbase could not stage {name!r}: the connection still holds an "
+            "unfinished result from an earlier execute() -- usually a "
+            "FeatureDB.execute() result that was not read to its end. Read it to "
+            "the end (for example with fetchall()), discard it with "
+            "db.conn.complete(), or run queries you only partly read on their own "
+            f"cursor (db.conn.cursor()). DuckDB: {exc}"
+        ) from exc
+
+
+#: What DuckDB says when a database file is in a newer storage format than it
+#: can read (1.4 through 2.0 all use this wording).
+_NEWER_STORAGE = "Trying to read a database file with version number"
+
+
+def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open the database file at `path`.
+
+    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x and
+    opened under 1.x, which is all Python 3.10 can install -- fails in DuckDB
+    with "version number 999, but we can only read versions between 64 and
+    68". That is raised here as a `SchemaVersionError` that says what happened
+    and what to do.
+    """
+    try:
+        return duckdb.connect(path, read_only=read_only)
+    except duckdb.IOException as exc:
+        if _NEWER_STORAGE not in str(exc):
+            raise
+        from gffbase.exceptions import SchemaVersionError
+
+        raise SchemaVersionError(
+            f"{path} was written by a newer DuckDB than the installed {duckdb.__version__} "
+            "can read -- a database built under DuckDB 2.x cannot be opened by DuckDB 1.x. "
+            "Upgrade DuckDB here (pip install --upgrade 'duckdb>=2.0.1'; DuckDB 2 needs "
+            "Python 3.11 or later), or rebuild the database from its annotation file "
+            "under this DuckDB."
+        ) from exc
+
+
+#: DuckDB releases gffbase must not be used with, and why.
+_KNOWN_BAD_DUCKDB = {
+    "2.0.0": (
+        "DuckDB 2.0.0 can miss rows holding NULL values when it filters tables in "
+        "database files written by DuckDB 1.x -- as every gffbase database built "
+        "under DuckDB 1.x is, and its tables hold NULLs -- so queries can silently "
+        "return too few features. DuckDB 2.0.1 fixes it: "
+        "pip install --upgrade 'duckdb>=2.0.1'."
+    ),
+}
+
+
+def warn_if_known_bad_duckdb(version: str | None = None) -> None:
+    """Warn once, at import, when the installed DuckDB is a known-bad release.
+
+    `pyproject.toml` excludes 2.0.0, but a pinned lockfile, a conda
+    environment or `--no-deps` can still put it under gffbase.
+    """
+    reason = _KNOWN_BAD_DUCKDB.get(version or duckdb.__version__)
+    if reason:
+        warnings.warn(reason, RuntimeWarning, stacklevel=2)
 
 
 def _sql_literal(value) -> str:
@@ -144,6 +299,6 @@ def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
     consecutive `txid_current()` calls differ; inside an explicit transaction
     they return the same id.
     """
-    first = con.execute("SELECT txid_current()").fetchone()
-    second = con.execute("SELECT txid_current()").fetchone()
+    first = fetch_one(con, "SELECT txid_current()")
+    second = fetch_one(con, "SELECT txid_current()")
     return first is not None and second is not None and first[0] == second[0]

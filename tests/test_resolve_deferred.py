@@ -5,7 +5,9 @@ duplicate with its own queries and, for a rename, its own INSERT. The
 attributes table has no index at that point, so every duplicate cost a scan:
 hours on a split-CDS corpus. The bulk version keeps the decisions -- same
 file order, same comparisons, same names -- and does the I/O in bulk. The
-row-by-row pass is kept here, verbatim but for its imports, as the oracle.
+row-by-row pass is kept here as the oracle, verbatim but for its imports and
+for reading each lookup to its end: DuckDB 2 refuses the `register()` in
+`flush_into` while a `fetchone()` result is still open.
 """
 
 from __future__ import annotations
@@ -14,16 +16,14 @@ import os
 
 import pytest
 from gffbase import ingest
-from gffbase._dbutil import scalar
+from gffbase._dbutil import fetch_one, scalar
 from gffbase._options import IngestOptions
 
+from tests.parity.differential import oracle_corpus
 from tests.test_ingest_producer_equivalence import _dump
 
-DATA = os.environ.get("GFFBASE_GFFUTILS_DATA", "/ccb/salz3/kh.chao/gffutils/gffutils/test/data")
-FIXTURES = sorted(
-    f
-    for f in (os.listdir(DATA) if os.path.isdir(DATA) else [])
-    if not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
+DATA, FIXTURES = oracle_corpus(
+    lambda f: not f.endswith((".db", ".sqlite", ".fa", ".fasta", ".bed", ".py", ".json", ".csv"))
 )
 
 
@@ -53,9 +53,9 @@ def _row_by_row(con, deferred, options, autoinc, builder, seqid_to_y, fmt):
             con.execute("DELETE FROM features WHERE id = ?", [fid])
             insert_single(fid, feat, file_order)
             continue
-        row = con.execute(
-            f"SELECT {', '.join(q(f) for f in fields)} FROM features WHERE id = ?", [fid]
-        ).fetchone()
+        row = fetch_one(
+            con, f"SELECT {', '.join(q(f) for f in fields)} FROM features WHERE id = ?", [fid]
+        )
         existing = dict(zip(fields, row, strict=True)) if row else {}
         same = bool(existing) and all(
             as_text(existing[f]) == as_text(getattr(feat, f)) for f in compare

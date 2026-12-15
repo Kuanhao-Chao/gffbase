@@ -33,12 +33,20 @@ import shutil
 import sys
 import time
 from dataclasses import dataclass
+from typing import NoReturn
 
 import duckdb
 import pyarrow as pa
 
 from gffbase import parser as _parser
-from gffbase._dbutil import apply_settings, default_threads, scalar
+from gffbase._dbutil import (
+    apply_settings,
+    default_threads,
+    fetch_one,
+    register,
+    scalar,
+    scalar_or,
+)
 from gffbase._options import (
     IdSpecResolver,
     IngestOptions,
@@ -402,8 +410,8 @@ def _insert_batch(con, feats: pa.Table, attrs: pa.Table, has_spatial: bool) -> N
     # the spatial extension is loaded we ALSO compute `bbox` inline so
     # the R-tree build at the end of ingest is a single CREATE INDEX
     # (no UPDATE pass over the table).
-    con.register("__staging_features", feats)
-    con.register("__staging_attributes", attrs)
+    register(con, "__staging_features", feats)
+    register(con, "__staging_attributes", attrs)
     fcols = _ArrowBatchBuilder._staging_columns(_ArrowBatchBuilder.FEATURES_SCHEMA)
     if has_spatial:
         con.execute(
@@ -883,7 +891,7 @@ def _insert_rows(con, table: str, columns: tuple[str, ...], rows: list[tuple]) -
         return
     table_data = pa.table({name: [row[i] for row in rows] for i, name in enumerate(columns)})
     staging = f"__staging_{table}"
-    con.register(staging, table_data)
+    register(con, staging, table_data)
     try:
         con.execute(
             f"INSERT INTO {table} ({', '.join(columns)}) SELECT {', '.join(columns)} FROM {staging}"
@@ -1192,9 +1200,11 @@ def _prepare_gtf_parent_map(
         authored_ids = {location[5] for location in locations if location[3]}
         raw_id_collision = synthesize_missing and raw_id in taken and raw_id not in authored_ids
         occupied = (
-            con.execute(
-                "SELECT featuretype, is_synthetic FROM features WHERE id = ?", [raw_id]
-            ).fetchone()
+            fetch_one(
+                con,
+                "SELECT featuretype, is_synthetic FROM features WHERE id = ? LIMIT 1",
+                [raw_id],
+            )
             if raw_id_collision
             else None
         )
@@ -1389,7 +1399,8 @@ def _resolve_deferred_duplicates(con, deferred, options, autoinc, builder, seqid
         if (blob := _render_attributes_blob(attrs.get(fid, []), fmt)) is not None
     ]
     if blobs:
-        con.register(
+        register(
+            con,
             "__staging_blobs",
             pa.table({"id": [b[0] for b in blobs], "blob": [b[1] for b in blobs]}),
         )
@@ -1859,7 +1870,7 @@ def _build_database(
                 "new_id": [n for _, n in duplicate_pairs],
             }
         )
-        con.register("__staging_dups", dup_tbl)
+        register(con, "__staging_dups", dup_tbl)
         con.execute(
             "INSERT INTO duplicates (original_id, new_id) "
             "SELECT original_id, new_id FROM __staging_dups"
@@ -1891,7 +1902,7 @@ def _build_database(
     # Persist directives in one shot (set-based).
     if directives:
         dir_table = pa.table({"directive": directives})
-        con.register("__staging_directives", dir_table)
+        register(con, "__staging_directives", dir_table)
         con.execute("INSERT INTO directives (directive) SELECT directive FROM __staging_directives")
         con.unregister("__staging_directives")
     clock.mark("directives")
@@ -1930,7 +1941,7 @@ def _build_database(
     # those late IDs.
     if autoinc:
         ai_tbl = pa.table({"base": list(autoinc.keys()), "n": [int(v) for v in autoinc.values()]})
-        con.register("__staging_autoinc", ai_tbl)
+        register(con, "__staging_autoinc", ai_tbl)
         con.execute("INSERT INTO autoincrements (base, n) SELECT base, n FROM __staging_autoinc")
         con.unregister("__staging_autoinc")
     clock.mark("autoincrements")
@@ -2059,9 +2070,10 @@ def _add_features_primary_key(con) -> None:
     try:
         con.execute(FEATURES_PRIMARY_KEY)
     except duckdb.ConstraintException as exc:
-        row = con.execute(
-            "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1"
-        ).fetchone()
+        row = fetch_one(
+            con,
+            "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1",
+        )
         raise DuplicateIDError(f"Duplicate ID {row[0] if row else '?'}") from exc
 
 
@@ -2182,6 +2194,33 @@ _SIZE_UNITS = {
 }
 
 
+def _says_out_of_memory(exc: BaseException) -> bool:
+    """Whether DuckDB's message for `exc` reports running out of memory."""
+    text = str(exc)
+    return "could not allocate" in text or "Out of Memory" in text or "failed to offload" in text
+
+
+def _gib(n: int) -> str:
+    return f"{n / 2**30:.1f} GiB"
+
+
+def _free_space(path: str) -> int | None:
+    """Free bytes on the disk holding `path`, found through its nearest
+    existing ancestor: DuckDB creates the temp directory only when it first
+    spills, and removes it again."""
+    probe = os.path.abspath(path)
+    while True:
+        if os.path.isdir(probe):
+            try:
+                return shutil.disk_usage(probe).free
+            except OSError:
+                return None
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            return None
+        probe = parent
+
+
 def _setting_bytes(text: str) -> int | None:
     """A DuckDB size setting as it reports it (`'805.7 GiB'`), in bytes."""
     match = re.fullmatch(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*", str(text))
@@ -2206,9 +2245,15 @@ class _MemoryBudget:
     def __init__(self, con, dbfn: str, pragmas: dict | None):
         self.con = con
         chosen = any(str(key).lower() == "memory_limit" for key in (pragmas or {}))
-        current = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        current = scalar(con, "SELECT current_setting('memory_limit')")
         self.ceiling = _setting_bytes(current) or 0
         self.limit = INGEST_MEMORY_LIMIT
+        # Read now, while they can be: once DuckDB invalidates the database --
+        # as it does when even the rollback after running out of memory runs
+        # out -- every statement fails, and these are what the error has to say.
+        self.temp_directory = str(scalar_or(con, "SELECT current_setting('temp_directory')", ""))
+        self.temp_cap = str(scalar_or(con, "SELECT current_setting('max_temp_directory_size')", ""))
+        self._ran_out: BaseException | None = None
         self.active = dbfn != ":memory:" and not chosen and self.limit < self.ceiling
         if self.active:
             self._set(self.limit)
@@ -2224,11 +2269,68 @@ class _MemoryBudget:
         self.con.execute(f"SET memory_limit = '{int(limit)}B'")
 
     def _grow(self, exc) -> None:
-        if not self.active or self.limit >= self.ceiling:
+        self._ran_out = exc
+        if not self.active:
             raise exc
+        if self.limit >= self.ceiling:
+            raise self._exhausted(exc) from exc
         self.limit = min(self.limit * 2, self.ceiling)
-        self._set(self.limit)
+        try:
+            self._set(self.limit)
+        except duckdb.FatalException as fatal:
+            self._raise_fatal(fatal)
         _log.info("raising DuckDB's memory limit to %.1f GiB", self.limit / 2**30)
+
+    def _exhausted(
+        self, exc: BaseException, *, invalidated: bool = False, limit: int | None = None
+    ) -> duckdb.OutOfMemoryException:
+        """The error for running out with nowhere left to go.
+
+        DuckDB's own text names neither where it spills nor what to change,
+        and when the database has been invalidated it says only that. What a
+        user can act on is the limit, the temp directory and the room on its
+        disk, and the `pragmas` that change each.
+        """
+        limit = self.limit if limit is None else limit
+        if limit >= self.ceiling:
+            at = f"at DuckDB's memory limit of {_gib(limit)} (its default)"
+        else:
+            at = (
+                f"at a memory limit of {_gib(limit)} (gffbase raises it as ingest needs, "
+                f"up to DuckDB's default of {_gib(self.ceiling)})"
+            )
+        if invalidated:
+            at += (
+                ", and DuckDB then invalidated the database -- even rolling back "
+                "needs memory -- so the step could not be retried"
+            )
+        if self.temp_directory:
+            free = _free_space(self.temp_directory)
+            room = f"{_gib(free)} free" if free is not None else "unknown free space"
+            cap = f" (max_temp_directory_size: {self.temp_cap})" if self.temp_cap else ""
+            spill = (
+                f"What does not fit in memory spills to {self.temp_directory}, on a disk "
+                f"with {room}{cap}. Free space on that disk, point DuckDB at one with more "
+                "room with create_db(..., pragmas={'temp_directory': '/path/with/room'}), "
+                "or allow it more memory with create_db(..., pragmas={'memory_limit': '<size>'})."
+            )
+        else:
+            spill = (
+                "Spilling to disk is off (temp_directory is empty). Set one with "
+                "create_db(..., pragmas={'temp_directory': '/path/with/room'}), or allow "
+                "DuckDB more memory with create_db(..., pragmas={'memory_limit': '<size>'})."
+            )
+        return duckdb.OutOfMemoryException(f"ingest ran out of memory {at}. {spill} DuckDB: {exc}")
+
+    def _raise_fatal(self, exc: duckdb.FatalException, *, limit: int | None = None) -> NoReturn:
+        """Re-raise a FatalException -- as the out-of-memory error it is, when
+        it follows one or says so. DuckDB invalidates the database when a
+        failure leaves it unable to go on; in ingest, that is running out of
+        memory where it cannot recover, such as during a rollback or a
+        checkpoint. Its message then says only that the database is invalid."""
+        if not self.active or (self._ran_out is None and not _says_out_of_memory(exc)):
+            raise exc
+        raise self._exhausted(exc, invalidated=True, limit=limit) from (self._ran_out or exc)
 
     @staticmethod
     def _out_of_memory(exc: BaseException) -> bool:
@@ -2236,10 +2338,7 @@ class _MemoryBudget:
         it happens while committing, as a TransactionException saying so."""
         if isinstance(exc, duckdb.OutOfMemoryException):
             return True
-        text = str(exc)
-        return isinstance(exc, duckdb.TransactionException) and (
-            "could not allocate" in text or "Out of Memory" in text
-        )
+        return isinstance(exc, duckdb.TransactionException) and _says_out_of_memory(exc)
 
     def run(self, fn, *args):
         """`fn(*args)`, retried with more memory if it runs out. Only for
@@ -2251,6 +2350,8 @@ class _MemoryBudget:
                 if not self._out_of_memory(exc):
                     raise
                 self._grow(exc)
+            except duckdb.FatalException as exc:
+                self._raise_fatal(exc)
 
     def stage(self, fn, state: dict):
         """`fn()` -- several statements, and changes to `state` -- as one
@@ -2260,11 +2361,18 @@ class _MemoryBudget:
             return fn()
         while True:
             snapshot = dict(state)
-            self.con.execute("BEGIN TRANSACTION")
+            try:
+                self.con.execute("BEGIN TRANSACTION")
+            except duckdb.FatalException as exc:
+                # The rollback before this retry ran out of memory too, and
+                # DuckDB invalidated the database (F11 in the 0.3.0 campaign).
+                self._raise_fatal(exc)
             try:
                 result = fn()
                 self.con.execute("COMMIT")
                 return result
+            except duckdb.FatalException as exc:
+                self._raise_fatal(exc)
             except (duckdb.OutOfMemoryException, duckdb.TransactionException) as exc:
                 if not self._out_of_memory(exc):
                     with contextlib.suppress(duckdb.Error):
@@ -2289,8 +2397,18 @@ class _MemoryBudget:
         self._set(self.ceiling)
         try:
             self.con.execute("CHECKPOINT")
-        finally:
-            self._set(self.limit)
+        except duckdb.Error as exc:
+            # Put the step limit back if the database still takes statements;
+            # if it has been invalidated, that fails too, and must not replace
+            # the error that explains why.
+            with contextlib.suppress(duckdb.Error):
+                self._set(self.limit)
+            if isinstance(exc, duckdb.FatalException):
+                self._raise_fatal(exc, limit=self.ceiling)
+            if self._out_of_memory(exc):
+                raise self._exhausted(exc, limit=self.ceiling) from exc
+            raise
+        self._set(self.limit)
 
     def release(self) -> None:
         if self.active:
@@ -2417,13 +2535,9 @@ def _synthesize_transcripts(
     source: str = DERIVED_SOURCE[MODE_COMPAT],
 ) -> int:
     """Run the GROUP BY transcript synthesis. Returns rows inserted."""
-    before = con.execute(
-        "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'"
-    ).fetchone()[0]
+    before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
     con.execute(GTF_SYNTHESIZE_TRANSCRIPTS, [source, transcript_key, subfeature])
-    after = con.execute(
-        "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'"
-    ).fetchone()[0]
+    after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
     n = after - before
     # Make the synthesized transcripts visible to subsequent passes by giving
     # them a self-referential transcript_id attribute, then propagate the
@@ -2440,9 +2554,9 @@ def _synthesize_genes(
     gene_key: str = "gene_id",
     source: str = DERIVED_SOURCE[MODE_COMPAT],
 ) -> int:
-    before = con.execute("SELECT COUNT(*) FROM features WHERE featuretype = 'gene'").fetchone()[0]
+    before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
     con.execute(GTF_SYNTHESIZE_GENES, [source, gene_key, subfeature])
-    after = con.execute("SELECT COUNT(*) FROM features WHERE featuretype = 'gene'").fetchone()[0]
+    after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
     n = after - before
     # Mirror the synthesized gene_id into attributes so downstream queries
     # treat synthesized genes the same as authored ones.
@@ -2510,8 +2624,12 @@ def _finalize_rtree(con: duckdb.DuckDBPyConnection) -> bool:
     try:
         con.execute("CREATE INDEX IF NOT EXISTS features_rtree ON features USING RTREE (bbox)")
         return True
-    except duckdb.OutOfMemoryException:
-        raise  # `_MemoryBudget.run` retries it with more; not a reason to go without
+    except (duckdb.OutOfMemoryException, duckdb.FatalException):
+        # `_MemoryBudget.run` retries running out with more memory, and
+        # reports an invalidated database; neither is a reason to go without.
+        # Returning False on a FatalException carried on against a database
+        # DuckDB had invalidated, and the next statement failed unexplained.
+        raise
     except duckdb.Error:
         return False
 
@@ -2529,8 +2647,7 @@ def _write_meta(
 
     # Closure max depth: used by FeatureDB's relational dispatcher to
     # pick the cache vs. dynamic CTE without a per-call query.
-    row = con.execute("SELECT MAX(depth) FROM closure").fetchone()
-    closure_max_depth = int(row[0]) if row and row[0] is not None else 0
+    closure_max_depth = int(scalar_or(con, "SELECT MAX(depth) FROM closure", 0))
     # How many features were built from more than one input line. Stored rather
     # than computed per query because it gates whether the query builders emit
     # the segment-overlap conjunct at all: at zero -- the case for every GTF

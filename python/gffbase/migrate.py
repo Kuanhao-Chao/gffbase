@@ -45,9 +45,9 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from gffbase._dbutil import scalar_or
+from gffbase._dbutil import connect, in_transaction, scalar, scalar_or
 from gffbase.exceptions import SchemaVersionError
-from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW
+from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW, build_closure
 
 _log = logging.getLogger("gffbase.migrate")
 
@@ -170,7 +170,7 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
         if isinstance(target, duckdb.DuckDBPyConnection):
             con = target
         else:
-            con = duckdb.connect(str(target))
+            con = connect(str(target))
             owned = True
 
     try:
@@ -307,25 +307,154 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
     Reuses the ingest resolve pass, so the GFF3 predicate applies unchanged --
     segments must share seqid, source, featuretype and strand, and a run that
     does not is reported rather than fused.
+
+    The relations follow the rows: v1 built `edges` and `closure` from the
+    split ids, so an edge naming a row this fuses away or renames is pointed
+    at the row's new id, and the closure is rebuilt. Like the migration, it
+    runs in one transaction (unless the caller already has one open), so a
+    database is never left half-coalesced.
     """
     from gffbase._options import IngestOptions
     from gffbase.ingest import resolve_multipart
 
     con = db.conn if hasattr(db, "conn") else db
-    _reconstruct_raw_ids(con)
+    own_transaction = not in_transaction(con)
+    if own_transaction:
+        con.execute("BEGIN TRANSACTION")
+    try:
+        _reconstruct_raw_ids(con)
+        _record_run_rows(con)
+        options = IngestOptions(mode="strict", on_multipart_conflict=on_multipart_conflict)
+        n = resolve_multipart(con, options, {}, has_spatial=_has_bbox(con))
+        closure_rebuilt = _repoint_relations(con)
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key, value) SELECT 'n_multipart', "
+            "CAST(COUNT(*) AS VARCHAR) FROM features WHERE n_segments > 1"
+        )
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('raw_id_valid', 'true')")
+        if own_transaction:
+            con.execute("COMMIT")
+    except Exception:
+        if own_transaction:
+            con.execute("ROLLBACK")
+        raise
 
-    options = IngestOptions(mode="strict", on_multipart_conflict=on_multipart_conflict)
-    n = resolve_multipart(con, options, {}, has_spatial=_has_bbox(con))
-    con.execute(
-        "INSERT OR REPLACE INTO meta(key, value) SELECT 'n_multipart', "
-        "CAST(COUNT(*) AS VARCHAR) FROM features WHERE n_segments > 1"
-    )
-    con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('raw_id_valid', 'true')")
     if hasattr(db, "_n_multipart"):
         db._n_multipart = int(
             scalar_or(con, "SELECT COUNT(*) FROM features WHERE n_segments > 1", 0)
         )
+    if closure_rebuilt and hasattr(db, "_closure_max_depth"):
+        db._closure_max_depth = int(scalar_or(con, "SELECT MAX(depth) FROM closure", 0))
     return n
+
+
+def _record_run_rows(con) -> None:
+    """Note `(id, file_order)` for every row the resolve pass may fuse away
+    or rename: each member of a run of rows sharing a `raw_id`, and each row
+    whose id is not its `raw_id`, which `_canonicalize_surrogates` can rename.
+
+    A row's `file_order` survives both changes -- a renamed row keeps it, and
+    a fused-away row's moves to its `segments` row -- so it, not the old
+    `raw_id`, is what finds the row afterwards: a conflict split gives the
+    rows it splits off a new `raw_id`.
+    """
+    con.execute("DROP TABLE IF EXISTS __coalesce_rows")
+    con.execute(
+        """
+        CREATE TEMP TABLE __coalesce_rows AS
+        SELECT id, file_order FROM features
+        WHERE id <> raw_id
+           OR raw_id IN (SELECT raw_id FROM features GROUP BY raw_id HAVING COUNT(*) > 1)
+        """
+    )
+
+
+def _repoint_relations(con) -> bool:
+    """Point `edges` at the ids rows have after the resolve pass, and rebuild
+    the closure if either named a row that moved. Returns whether it did.
+
+    Left alone, both kept naming rows that no longer exist. After a plain
+    fusion that showed in `relations_compat`, `execute()`, `export_sqlite()`
+    and validation (the v1 fixture kept `('t1', 'cds1_1')`); after a conflict
+    split it was a wrong answer, because the renamed row's only edge named
+    its old id and it dropped out of its parent's `children()`.
+
+    A row whose `file_order` matches more than one current id is left
+    unmapped rather than guessed at; validation reports its edge (INV-6).
+    """
+    con.execute("DROP TABLE IF EXISTS __coalesce_moves")
+    con.execute(
+        """
+        CREATE TEMP TABLE __coalesce_moves AS
+        SELECT r.id AS old_id, MIN(cur.id) AS new_id
+        FROM __coalesce_rows r
+        JOIN (
+            SELECT id, file_order FROM features
+            UNION
+            SELECT feature_id, file_order FROM segments
+        ) cur ON cur.file_order = r.file_order
+        WHERE r.id NOT IN (SELECT id FROM features)
+        GROUP BY r.id
+        HAVING COUNT(DISTINCT cur.id) = 1
+        """
+    )
+    moved = "SELECT old_id FROM __coalesce_moves"
+    stale_edges = scalar(
+        con, f"SELECT COUNT(*) FROM edges WHERE parent IN ({moved}) OR child IN ({moved})"
+    )
+    stale_closure = scalar(
+        con,
+        f"SELECT COUNT(*) FROM closure WHERE ancestor IN ({moved}) OR descendant IN ({moved})",
+    )
+    if stale_edges:
+        con.execute("DROP TABLE IF EXISTS __coalesce_edges")
+        con.execute(
+            """
+            CREATE TEMP TABLE __coalesce_edges AS
+            SELECT DISTINCT COALESCE(mp.new_id, e.parent) AS parent,
+                            COALESCE(mc.new_id, e.child) AS child
+            FROM edges e
+            LEFT JOIN __coalesce_moves mp ON mp.old_id = e.parent
+            LEFT JOIN __coalesce_moves mc ON mc.old_id = e.child
+            WHERE mp.old_id IS NOT NULL OR mc.old_id IS NOT NULL
+            """
+        )
+        con.execute(f"DELETE FROM edges WHERE parent IN ({moved}) OR child IN ({moved})")
+        # The fused feature usually has the edge already, from its first
+        # segment, so it is not added twice. An edge between two parts of one
+        # feature relates nothing and is dropped, not kept as a self-edge.
+        con.execute(
+            """
+            INSERT INTO edges (parent, child)
+            SELECT parent, child FROM __coalesce_edges n
+            WHERE parent <> child
+              AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.parent = n.parent AND e.child = n.child)
+            ORDER BY parent, child
+            """
+        )
+        con.execute("DROP TABLE __coalesce_edges")
+
+    rebuilt = bool(stale_edges or stale_closure)
+    if rebuilt:
+        # Rebuilt, not patched: fusing two nodes can create paths that neither
+        # had -- a parent of one now reaches the children of the other.
+        con.execute("DELETE FROM closure")
+        build_closure(con, _closure_depth(con))
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key, value) SELECT 'closure_max_depth', "
+            "CAST(COALESCE(MAX(depth), 0) AS VARCHAR) FROM closure"
+        )
+    con.execute("DROP TABLE __coalesce_moves")
+    con.execute("DROP TABLE __coalesce_rows")
+    return rebuilt
+
+
+def _closure_depth(con) -> int:
+    """The depth the closure is built to: `meta.max_depth`, else ingest's default."""
+    from gffbase.ingest import DEFAULT_MAX_DEPTH
+
+    value = scalar_or(con, "SELECT value FROM meta WHERE key = 'max_depth'", None)
+    return int(value) if value is not None else DEFAULT_MAX_DEPTH
 
 
 def _has_bbox(con) -> bool:
