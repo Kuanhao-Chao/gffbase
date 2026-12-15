@@ -33,7 +33,7 @@ fallback kicks in.
 from __future__ import annotations
 
 import pytest
-from gffbase import FeatureDB, ingest
+from gffbase import FeatureDB, ingest, interface
 
 
 def _deep_chain_lines(depth: int) -> str:
@@ -279,3 +279,45 @@ def test_one_overflowing_anchor_sends_the_whole_batch_dynamic(deep_db_max2):
         by_anchor.setdefault(anchor, set()).add(desc)
     assert by_anchor["g"] == {"t1", "t2", "t3", "t4", "t5", "leaf"}
     assert by_anchor["t4"] == {"t5", "leaf"}
+
+
+# ---------------------------------------------------------------------------
+# Staged anchors: the same answer on both sides of the cache
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("direction", "anchors", "level", "deepest"),
+    [
+        # level=None on a hierarchy deeper than the cache: the overflow probe
+        # must read the staged anchors too, or the batch is answered from the
+        # two-level cache and truncated. Only "g" overflows.
+        ("children", ["t5", "g"], None, ("g", "leaf", 6)),
+        ("children", ["g", "t1"], 4, ("t1", "t5", 4)),  # past max_depth: dynamic
+        ("children", ["g", "t3"], 2, ("t3", "t5", 2)),  # within it: the closure
+        ("parents", ["t1", "leaf"], None, ("leaf", "g", 6)),
+        ("parents", ["leaf", "t4"], 5, ("t4", None, None)),
+    ],
+)
+def test_staged_anchors_agree_on_both_sides_of_the_cache(
+    deep_db_max2, monkeypatch, direction, anchors, level, deepest
+):
+    method = getattr(deep_db_max2, f"{direction}_batched")
+
+    def answer(threshold):
+        monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", threshold)
+        table = method(anchors, level=level)
+        return sorted(
+            zip(
+                table.column("anchor").to_pylist(),
+                table.column("descendant_id").to_pylist(),
+                table.column("depth").to_pylist(),
+                strict=True,
+            )
+        )
+
+    listed = answer(10**9)
+    assert listed, "precondition: the walk finds something"
+    if deepest[1] is not None:
+        assert deepest in listed, "precondition: the walk reaches past the cache"
+    assert answer(1) == listed

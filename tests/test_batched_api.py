@@ -26,9 +26,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import duckdb
 import pyarrow as pa
 import pytest
-from gffbase import create_db
+from gffbase import create_db, interface
 
 DATA = Path(__file__).parent / "data"
 
@@ -303,3 +304,85 @@ def test_region_row_by_row_matches_batched(gtf_db):
         gtf_db.region_batched([("chr1", 100, 600)], featuretype="exon").column("id").to_pylist()
     )
     assert rbr == batched
+
+
+# ---------------------------------------------------------------------------
+# Many anchors: read from one staged table, not a placeholder each
+# ---------------------------------------------------------------------------
+
+
+def _rows(table):
+    columns = [table.column(name).to_pylist() for name in table.column_names]
+    return sorted(zip(*columns, strict=True), key=repr)
+
+
+@pytest.fixture
+def staged_names(monkeypatch):
+    """The names `_batched_relation` registers, in order."""
+    names = []
+    real = interface.register
+
+    def recording(con, name, data, **kwargs):
+        names.append(name)
+        return real(con, name, data, **kwargs)
+
+    monkeypatch.setattr(interface, "register", recording)
+    return names
+
+
+STAGED_CASES = {
+    "children": lambda db: db.children_batched(["g1", "t1", "t2", "nope"]),
+    "children, level 1": lambda db: db.children_batched(["g1", "t1"], level=1),
+    "children, one featuretype": lambda db: db.children_batched(["g1"], featuretype="exon"),
+    "children, exploded": lambda db: db.children_batched(["g1", "t1"], explode_segments=True),
+    # An anchor given twice answers once, as `IN (?, ?)` does -- a join
+    # against the staged table would answer twice.
+    "children, an anchor twice": lambda db: db.children_batched(["t1", "t1"]),
+    "parents": lambda db: db.parents_batched(["e1", "e3", "c2", "nope"]),
+    "parents, level 1": lambda db: db.parents_batched(["e1", "c1"], level=1),
+    "parents, polars": lambda db: db.parents_batched(["e1", "e2"], format="polars").to_arrow(),
+}
+
+
+@pytest.mark.parametrize("case", sorted(STAGED_CASES))
+def test_staged_anchors_answer_as_a_placeholder_each_does(hier_db, monkeypatch, staged_names, case):
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 10**9)
+    listed = STAGED_CASES[case](hier_db)
+    assert staged_names == []
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 1)
+    staged = STAGED_CASES[case](hier_db)
+    assert staged_names == ["__staging_anchors"]
+    assert listed.num_rows > 0
+    assert staged.schema == listed.schema
+    assert _rows(staged) == _rows(listed)
+
+
+def test_a_batch_below_the_threshold_is_not_staged(hier_db, monkeypatch, staged_names):
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 3)
+    hier_db.children_batched(["g1", "t1"])
+    assert staged_names == []
+    hier_db.children_batched(["g1", "t1", "t2"])
+    assert staged_names == ["__staging_anchors"]
+
+
+def _assert_nothing_staged(db):
+    with pytest.raises(duckdb.CatalogException):
+        db.conn.execute("SELECT * FROM __staging_anchors")
+
+
+def test_a_staged_batch_leaves_no_table_behind(hier_db, monkeypatch):
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 1)
+    assert hier_db.children_batched(["g1"]).num_rows == 7
+    _assert_nothing_staged(hier_db)
+
+
+def test_a_failed_staged_batch_leaves_no_table_behind(hier_db, monkeypatch):
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 1)
+
+    def fails(*args, **kwargs):
+        raise RuntimeError("the query failed")
+
+    monkeypatch.setattr(hier_db, "_materialize_batched", fails)
+    with pytest.raises(RuntimeError, match="the query failed"):
+        hier_db.children_batched(["g1"])
+    _assert_nothing_staged(hier_db)

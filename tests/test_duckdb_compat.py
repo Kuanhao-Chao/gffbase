@@ -406,6 +406,27 @@ def test_the_hint_is_raised_by_register_itself():
     _dbutil.register(con, "__x", pa.table({"a": [1]}))
 
 
+@needs_open_result_rule
+def test_register_can_replace_an_unread_result_as_a_query_would():
+    con = duckdb.connect()
+    con.execute("SELECT 42")  # never read
+    _dbutil.register(con, "__x", pa.table({"a": [1]}), replace_unread=True)
+    assert con.execute("SELECT a FROM __x").fetchall() == [(1,)]
+
+
+def test_a_staged_batch_replaces_an_unread_result_as_its_first_query_would(db, monkeypatch):
+    """A batch over the threshold stages its anchors before its first query,
+    and DuckDB 2 refuses to stage while a result is unread. A batch below the
+    threshold replaces an unread result with its first query; so must one
+    above it."""
+    from gffbase import interface
+
+    monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 1)
+    db.execute("SELECT * FROM features")  # never read
+    assert db.children_batched(["g1", "t1"]).num_rows == 7 + 4
+    assert_connection_free(db.conn)
+
+
 QUERY_FIRST_CALLS = {
     "children_batched": lambda db: db.children_batched(["g1"]),
     "to_table": lambda db: db.to_table(),

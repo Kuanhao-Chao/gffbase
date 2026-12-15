@@ -45,6 +45,20 @@ Changed
   versions page shows how to copy an existing file in DuckDB 2's format into a
   portable one.
 
+.. _changelog--unreleased-performance:
+
+Performance
+~~~~~~~~~~~
+
+- **Large batches of** ``children_batched`` **and** ``parents_batched``. From 500
+  ids up under DuckDB 2, and 5,000 under DuckDB 1.x, the ids are staged as a
+  table DuckDB joins against, rather than written into the query as one
+  parameter each, which DuckDB tests against every row it scans. At 20,000 ids
+  on GENCODE, ``parents_batched`` takes 56 ms rather than 239 ms under DuckDB
+  2.0.1, and 67 ms rather than 156 ms under 1.5.5; ``children_batched`` takes
+  167 ms rather than 328 ms, and 347 ms rather than 436 ms. Below those sizes,
+  where a list is as fast or faster, nothing changes.
+
 .. _changelog--unreleased-removed:
 
 Removed

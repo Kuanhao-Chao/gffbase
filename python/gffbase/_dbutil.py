@@ -242,16 +242,26 @@ _RESOURCE_IN_USE: tuple[type[Exception], ...] = tuple(
 )
 
 
-def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
+def register(
+    con: duckdb.DuckDBPyConnection, name: str, data, *, replace_unread: bool = False
+) -> None:
     """`con.register(name, data)`, with DuckDB 2's open-result refusal explained.
 
     gffbase reads every result it starts to its end, so when DuckDB 2 refuses
     this, the open result is the caller's -- in practice a `FeatureDB.execute()`
     result that was only partly read. DuckDB's own message cannot say that.
+
+    With `replace_unread`, that result is replaced instead, as the next query
+    would replace it: for a call that stages data before its first query, so
+    that it treats an unread result as a call starting with a query does.
     """
     try:
         con.register(name, data)
     except _RESOURCE_IN_USE as exc:
+        if replace_unread:
+            fetch_all(con, "SELECT 1")
+            con.register(name, data)
+            return
         raise type(exc)(
             f"gffbase could not stage {name!r}: the connection still holds an "
             "unfinished result from an earlier execute() -- usually a "

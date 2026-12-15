@@ -31,13 +31,14 @@ Two routing decisions are made dynamically:
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
 import os
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Union
+from typing import Any, NamedTuple, Union
 
 import duckdb
 
@@ -83,6 +84,26 @@ RegionLike = Union[str, tuple, "Feature"]
 FeatureLike = Union[str, "Feature"]
 
 _SELECT_FEATURE = db_row_projection()
+
+#: From this many anchor ids up, `children_batched` and `parents_batched` read
+#: them from a staged Arrow table, as a hash semi-join, rather than from an
+#: `IN (?, ?, ...)` list, which DuckDB tests against every row it scans. Where
+#: the two cross depends on the DuckDB line. DuckDB 1.x turns a long list into
+#: a join of its own and filters the `features` scan with it, which a staged
+#: table does not get, so staging pays only from about 5,000 ids there; under
+#: DuckDB 2 it pays from about 500. Measured on MANE and GENCODE at gffbase's
+#: default 8 threads, through both relation paths and both directions: from
+#: these sizes up, no batch was more than 7% slower, and at 20,000 ids the
+#: closure path was 2-4x faster on GENCODE under 2.0.1 (1.2-2.3x under 1.5.5).
+_STAGED_ANCHORS_MIN = 500 if int(duckdb.__version__.split(".")[0]) >= 2 else 5000
+
+
+class _Anchors(NamedTuple):
+    """A batch's anchor ids as SQL: the operand of an `IN`, bound with
+    `params`."""
+
+    sql: str
+    params: list
 
 
 def _with_coordinates(features):
@@ -1921,9 +1942,58 @@ class FeatureDB:
         # returned all of it -- the two APIs disagreeing about the same
         # question, with no error on either side. Two copies of a decision is
         # how they drift; there is one copy now.
-        use_dynamic = self._dispatch_relation(level, ids, direction)
+        with self._anchor_set(ids) as anchors:
+            use_dynamic = self._dispatch_relation(level, anchors, direction)
+            sql, params = self._batched_relation_sql(
+                anchors,
+                use_dynamic=use_dynamic,
+                level=level,
+                featuretype=featuretype,
+                direction=direction,
+                explode_segments=explode_segments,
+            )
+            return self._materialize_batched(sql, params, format=format)
 
-        ph = ",".join("?" * len(ids))
+    @contextlib.contextmanager
+    def _anchor_set(self, ids: list[str]) -> Iterator[_Anchors]:
+        """`ids` as the operand of an `IN`: one `?` each, or from
+        `_STAGED_ANCHORS_MIN` up, a staged table, unregistered on the way out.
+
+        One name serves every call: a handle is used by one thread at a time
+        (see "One handle, one thread" in the docs), and a call reads its
+        result to the end before it returns.
+        """
+        if len(ids) < _STAGED_ANCHORS_MIN:
+            yield _Anchors("(" + ",".join("?" * len(ids)) + ")", list(ids))
+            return
+        import pyarrow as pa
+
+        # Staging comes before the batch's first query. A batch with fewer
+        # anchors replaces a result the caller left unread with that query;
+        # DuckDB 2 refuses to stage while one is, so staging replaces it too.
+        register(
+            self.conn,
+            "__staging_anchors",
+            pa.table({"id": pa.array(ids, type=pa.string())}),
+            replace_unread=True,
+        )
+        try:
+            yield _Anchors("(SELECT id FROM __staging_anchors)", [])
+        finally:
+            with contextlib.suppress(duckdb.Error):
+                self.conn.unregister("__staging_anchors")
+
+    def _batched_relation_sql(
+        self,
+        anchors: _Anchors,
+        *,
+        use_dynamic: bool,
+        level: int | None,
+        featuretype,
+        direction: str,
+        explode_segments: bool,
+    ) -> tuple[str, list]:
+        """The SQL and parameters of a batched relation query."""
         ft_where, ft_params = self._featuretype_filter(featuretype, qualifier="f")
         ft_clause = (" AND " + " AND ".join(ft_where)) if ft_where else ""
 
@@ -1950,7 +2020,7 @@ class FeatureDB:
                 WITH RECURSIVE walk(anchor, id, depth, seen) AS (
                     SELECT {edge_anchor_col}, {edge_descendant_col}, 1,
                            [{edge_anchor_col}, {edge_descendant_col}]
-                    FROM edges WHERE {edge_anchor_col} IN ({ph})
+                    FROM edges WHERE {edge_anchor_col} IN {anchors.sql}
                     UNION ALL
                     SELECT w.anchor, e.{edge_descendant_col}, w.depth + 1,
                            list_append(w.seen, e.{edge_descendant_col})
@@ -1969,7 +2039,7 @@ class FeatureDB:
                 JOIN {rel} f ON f.{id_col} = w.id
                 WHERE 1=1{depth_filter}{ft_clause}
             """
-            params: list = list(ids) + [max_walk]
+            params: list = [*anchors.params, max_walk]
             if level is not None:
                 params.append(level)
             params.extend(ft_params)
@@ -1985,14 +2055,14 @@ class FeatureDB:
                     f.score, f.strand, f.frame, f.file_order, c.depth{seg_cols}
                 FROM closure c
                 JOIN {rel} f ON f.{id_col} = c.{descendant_alias}
-                WHERE c.{anchor_alias} IN ({ph}){depth_filter}{ft_clause}
+                WHERE c.{anchor_alias} IN {anchors.sql}{depth_filter}{ft_clause}
             """
-            params = list(ids)
+            params = list(anchors.params)
             if level is not None:
                 params.append(level)
             params.extend(ft_params)
 
-        return self._materialize_batched(cte, params, format=format)
+        return cte, params
 
     @staticmethod
     def _coerce_id_list(feature_ids) -> list[str]:
@@ -2212,12 +2282,12 @@ class FeatureDB:
         )
 
     def _dispatch_relation(
-        self, level: int | None, target_id: str | Sequence[str], direction: str
+        self, level: int | None, target_id: str | Sequence[str] | _Anchors, direction: str
     ) -> bool:
         """Return True iff the caller should be served by the dynamic CTE.
 
         `target_id` is one id for the row-by-row APIs and the whole anchor
-        list for the batched ones; both go through here so the two can never
+        set for the batched ones; both go through here so the two can never
         answer the same question differently.
 
         Decision matrix:
@@ -2252,7 +2322,7 @@ class FeatureDB:
         # Cache covers most of the tree; check for overflow past the boundary.
         return self._has_overflow(target_id, direction)
 
-    def _has_overflow(self, target_id: str | Sequence[str], direction: str) -> bool:
+    def _has_overflow(self, target_id: str | Sequence[str] | _Anchors, direction: str) -> bool:
         """Are there descendants/ancestors past max_depth?
 
         `target_id` may be one id or many. For a batch the question is "does
@@ -2262,16 +2332,19 @@ class FeatureDB:
         a single `IN` query keeps the batched dispatcher at one round trip
         rather than one per anchor.
         """
-        ids = [target_id] if isinstance(target_id, str) else list(target_id)
-        if not ids:
-            return False
-        ph = ",".join("?" * len(ids))
+        if isinstance(target_id, _Anchors):
+            anchors = target_id
+        else:
+            ids = [target_id] if isinstance(target_id, str) else list(target_id)
+            if not ids:
+                return False
+            anchors = _Anchors("(" + ",".join("?" * len(ids)) + ")", ids)
         if direction == "children":
             sql = f"""
                 SELECT EXISTS (
                     SELECT 1 FROM edges e
                     JOIN closure c ON c.descendant = e.parent
-                    WHERE c.ancestor IN ({ph}) AND c.depth = ?
+                    WHERE c.ancestor IN {anchors.sql} AND c.depth = ?
                 )
             """
         else:
@@ -2279,10 +2352,10 @@ class FeatureDB:
                 SELECT EXISTS (
                     SELECT 1 FROM edges e
                     JOIN closure c ON c.ancestor = e.child
-                    WHERE c.descendant IN ({ph}) AND c.depth = ?
+                    WHERE c.descendant IN {anchors.sql} AND c.depth = ?
                 )
             """
-        return bool(scalar_or(self.conn, sql, False, [*ids, self._max_depth]))
+        return bool(scalar_or(self.conn, sql, False, [*anchors.params, self._max_depth]))
 
     def _relation_sql_dynamic(
         self,

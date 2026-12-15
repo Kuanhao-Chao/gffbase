@@ -188,6 +188,15 @@ dominates the row-by-row path in both libraries.
 
 The per-corpus batched column in the table above shows this at 5 000 anchors.
 
+From 500 ids up under DuckDB 2, and 5 000 under DuckDB 1.x, ``children_batched``
+and ``parents_batched`` stage the ids as a table DuckDB joins against, rather
+than writing each into the query as a parameter. DuckDB tests a long ``IN`` list
+against every row it scans, so a listed batch slows as it grows. On GENCODE, a
+20 000-id ``parents_batched`` takes 56 ms under DuckDB 2.0.1 and 67 ms under
+1.5.5, against 239 ms and 156 ms listed. Below those sizes a list is as fast or
+faster, and is what GFFBase uses. DuckDB 1.x turns a long list into a join of
+its own, which is why it crosses later.
+
 .. warning::
 
    **The row-by-row loop is the wrong tool here**
