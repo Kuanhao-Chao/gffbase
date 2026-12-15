@@ -16,7 +16,7 @@ Installation
    pip install gffbase
 
 GFFBase builds
-**abi3 wheels**, so one binary per platform covers CPython 3.10 through 3.14
+**abi3 wheels**, so one binary per platform covers CPython 3.11 through 3.14
 and **no Rust toolchain is needed when a matching wheel is available**.
 
 .. list-table::
@@ -163,7 +163,7 @@ Supported versions
    * - 
      - Supported
    * - Python
-     - 3.10, 3.11, 3.12, 3.13, 3.14
+     - 3.11, 3.12, 3.13, 3.14
    * - DuckDB
      - ≥ 1.4.1, except 2.0.0
    * - PyArrow
@@ -180,9 +180,8 @@ the newest DuckDB 1.5 and 2.x releases.
 DuckDB 2
 ~~~~~~~~
 
-pip picks DuckDB by Python version: DuckDB 2 needs Python 3.11 or later, so
-Python 3.10 gets DuckDB 1.x and newer Pythons get 2.x. GFFBase works on both.
-Two things differ:
+pip installs DuckDB 2 on every supported Python; an environment that pins
+DuckDB 1.4.1 to 1.5.x keeps working. Two things differ:
 
 - **DuckDB 2.0.0 is excluded.** It could miss rows holding NULL values when
   filtering tables in files DuckDB 1.x wrote, and every GFFBase database built

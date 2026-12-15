@@ -7,7 +7,7 @@ name = "gffbase"
 version = "0.3.1"
 description = "GFFBase — Rust-accelerated GFF3/GTF parser with a DuckDB-backed storage engine and a drop-in gffutils-compatible Python API."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [
     { name = "Kuan-Hao Chao", email = "kuanhao.chao@gmail.com" },
@@ -40,7 +40,6 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -61,7 +60,7 @@ dependencies = [
     # runs the suite against, so they are enforced rather than asserted -- the
     # comment here used to cite that job before it existed. Both projects
     # dropped Python 3.9 before these releases, so a single dependency set
-    # covers the whole supported 3.10-3.14 range with no environment markers.
+    # covers the whole supported 3.11-3.14 range with no environment markers.
     #
     # `!=2.0.0`: DuckDB 2.0.0 could miss rows holding NULL values when
     # filtering tables in files DuckDB 1.x wrote -- every gffbase database
@@ -90,10 +89,6 @@ test = [
     # job installs) could not run 48 of its own tests. The suite's extra has
     # to cover what the suite imports.
     "psutil>=5",
-    # `tests/parity/test_api_parity.py` reads `deviations.toml`. The stdlib
-    # `tomllib` is 3.11+, so the 3.10 floor -- which is what the Windows cells
-    # and the minimum-deps job run -- needs the backport.
-    "tomli>=2; python_version < '3.11'",
 ]
 bench = [
     "psutil>=5",
@@ -154,9 +149,9 @@ docs = [
     # what "clean" means with no change on our side. sphinx-design must be
     # >= 0.7.0: 0.6.x caps Sphinx below 9 and the resolve fails. Sphinx 9
     # itself requires Python >= 3.12, which is what the docs workflow pins.
-    # This extra needs Python >= 3.12 even though the package floor is 3.10:
+    # This extra needs Python >= 3.12 even though the package floor is 3.11:
     # Sphinx 9 requires it. `pip install -e .[dev,test,docs]` will not
-    # resolve on 3.10 or 3.11 -- build the docs on 3.12 or newer.
+    # resolve on 3.11 -- build the docs on 3.12 or newer.
     "Sphinx==9.1.0",
     "furo==2025.12.19",
     "sphinx-copybutton==0.5.2",
@@ -188,7 +183,7 @@ module-name    = "gffbase._native"
 python-source  = "python"
 features       = ["pyo3/extension-module"]
 strip          = true
-# Build an abi3 wheel so a single artifact works for CPython 3.10-3.14.
+# Build an abi3 wheel so a single artifact works for CPython 3.11-3.14.
 bindings       = "pyo3"
 # Maturin's sdist builder uses its own include rules (it does NOT honor
 # MANIFEST.in). Bundle the test fixtures + LICENSE so users can rebuild
@@ -319,7 +314,7 @@ show_missing = true
 precision = 1
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 files = ["python/gffbase"]
 mypy_path = "python"
 namespace_packages = true
@@ -358,7 +353,7 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 # gffbase never imports numpy; the optional libraries above do. numpy >= 2.5
 # ships stubs written in 3.12 syntax (`type X = ...`), which mypy refuses to
-# parse while targeting 3.10 -- so `mypy` failed on any machine with a recent
+# parse while targeting 3.11 -- so `mypy` failed on any machine with a recent
 # numpy installed (CI's lint job has none). Skipping numpy's stubs leaves every
 # gffbase module fully checked. numpy ships `.pyi` stubs, and `follow_imports`
 # applies to stubs only together with `follow_imports_for_stubs`.
@@ -368,7 +363,7 @@ follow_imports_for_stubs = true
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

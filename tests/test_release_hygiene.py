@@ -116,14 +116,42 @@ def test_parsed_feature_is_constructible_on_this_interpreter():
     assert pf.stop == 10
 
 
-def test_parsed_feature_uses_slots_where_available():
-    """3.10+ keeps the per-record memory saving; 3.9 does not get it.
+def test_parsed_feature_uses_slots():
+    """`ParsedFeature` is instantiated once per parsed line, so losing
+    `__slots__` would be a real regression. Every supported Python has
+    `dataclass(slots=True)`."""
+    assert hasattr(gffbase.ParsedFeature, "__slots__")
 
-    `ParsedFeature` is instantiated once per parsed line, so losing `__slots__`
-    on the interpreters that support it would be a real regression.
-    """
-    has_slots = hasattr(gffbase.ParsedFeature, "__slots__")
-    assert has_slots == (sys.version_info >= (3, 10))
+
+#: The oldest supported Python. Python 3.10 reached end of life on 2026-10-01,
+#: and DuckDB 2 and PyArrow 26 already need 3.11, so 0.4.0 starts there.
+PYTHON_FLOOR = (3, 11)
+
+
+def test_every_statement_of_the_python_floor_agrees():
+    """The 0.1.0 showstopper above was two statements of the floor that
+    disagreed: `requires-python` said 3.9 while the code needed 3.10. The floor
+    is written in six places -- what pip reads, the classifiers, the wheels'
+    stable-ABI tag, the type checker, the linter and the release inspector --
+    and every one of them must say the same thing."""
+    import re
+    import tomllib
+
+    major, minor = PYTHON_FLOOR
+    pyproject = tomllib.loads(_read("pyproject.toml"))
+    assert pyproject["project"]["requires-python"] == f">={major}.{minor}"
+    classified = sorted(
+        tuple(int(part) for part in match.group(1).split("."))
+        for classifier in pyproject["project"]["classifiers"]
+        if (match := re.fullmatch(r"Programming Language :: Python :: (3\.\d+)", classifier))
+    )
+    assert classified[0] == PYTHON_FLOOR, f"lowest classifier is {classified[0]}"
+    assert pyproject["tool"]["mypy"]["python_version"] == f"{major}.{minor}"
+    assert pyproject["tool"]["ruff"]["target-version"] == f"py{major}{minor}"
+    assert f'"abi3-py{major}{minor}"' in _read("rust/Cargo.toml"), "pyo3 abi3 floor"
+    inspector = _read("tools/release_artifacts.py")
+    assert f'"cp{major}{minor}"' in inspector, "release inspector wheel tag"
+    assert f'">={major}.{minor}"' in inspector, "release inspector Requires-Python"
 
 
 # ---------------------------------------------------------------------------
@@ -972,10 +1000,7 @@ def test_the_documented_parity_percentage_is_derivable():
     )
     # Only module-level symbols count: an excluded class member (e.g.
     # `_FileIterator.open_function`) is a member of a symbol that is provided.
-    try:
-        import tomllib
-    except ModuleNotFoundError:  # pragma: no cover - 3.10 only
-        import tomli as tomllib
+    import tomllib
 
     symbols = {
         f"{modname.replace('gffutils', 'gffbase', 1)}.{sym}"

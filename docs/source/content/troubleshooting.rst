@@ -375,4 +375,4 @@ Yes. Export a real SQLite database that ``gffutils`` itself can open:
 Which Python versions are supported?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-3.10 through 3.14, one abi3 wheel per platform.
+3.11 through 3.14, one abi3 wheel per platform.

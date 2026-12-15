@@ -41,7 +41,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -138,7 +138,7 @@ class JobSpec:
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -433,8 +433,8 @@ def _validate_interpreter_probe(probe: Mapping[str, Any], role: str) -> None:
     version_text = probe.get("python_version")
     if not isinstance(version_text, str) or re.fullmatch(r"\d+\.\d+\.\d+", version_text) is None:
         raise CampaignError(f"{role} reported an invalid Python version")
-    if tuple(int(value) for value in version_text.split(".")[:2]) < (3, 10):
-        raise CampaignError(f"{role} requires Python 3.10 or newer")
+    if tuple(int(value) for value in version_text.split(".")[:2]) < (3, 11):
+        raise CampaignError(f"{role} requires Python 3.11 or newer")
     if probe.get("isolated") != 1:
         raise CampaignError(f"{role} interpreter probe did not run in isolated mode")
     versions = probe.get("packages")

@@ -1968,7 +1968,7 @@ def _validation_warning_is_valid(value: object) -> bool:
 def _python_runtime_version(value: object) -> tuple[int, int] | None:
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"3\.(10|11|12|13|14)\.(?:0|[1-9]\d*)", value)
+    match = re.fullmatch(r"3\.(11|12|13|14)\.(?:0|[1-9]\d*)", value)
     if not match:
         return None
     return 3, int(match.group(1))
@@ -2178,7 +2178,11 @@ def _artifact_matches_runtime(
     python_tag, abi_tag, platform_tag = filename_tags
     runtime_tag = f"cp{runtime[0]}{runtime[1]}"
     if abi_tag == "abi3":
-        python_abi_matches = python_tag == "cp310" and runtime >= (3, 10)
+        # An abi3 wheel tagged cp3N runs on CPython 3.N and later: 0.3.x wheels
+        # are cp310 -- the published measurements came from one -- and 0.4.0's
+        # are cp311.
+        floor = re.fullmatch(r"cp3(1\d)", python_tag)
+        python_abi_matches = floor is not None and runtime >= (3, int(floor.group(1)))
     else:
         python_abi_matches = python_tag == runtime_tag and abi_tag == runtime_tag
     if not python_abi_matches or _wheel_platform_identity(platform_tag) != platform_identity:

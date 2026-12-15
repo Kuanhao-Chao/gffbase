@@ -27,21 +27,16 @@ This module hosts two distinct types:
 from __future__ import annotations
 
 import json
-import sys
 from collections.abc import Iterator, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import ClassVar
 
 from gffbase._serialize import _reconstruct
 
-# `slots=True` landed in Python 3.10. `ParsedFeature` is instantiated once per
-# parsed line — millions of times on a GENCODE-scale file — so the per-instance
-# memory saving is worth keeping wherever it is available. On 3.9 we fall back
-# to a plain dataclass rather than failing at import time.
-_SLOTS = {"slots": True} if sys.version_info >= (3, 10) else {}
 
-
-@dataclass(**_SLOTS)
+# `ParsedFeature` is instantiated once per parsed line -- millions of times on
+# a GENCODE-scale file -- so it keeps `__slots__` for the per-instance memory.
+@dataclass(slots=True)
 class ParsedFeature:
     seqid: str
     source: str

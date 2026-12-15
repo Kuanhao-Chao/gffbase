@@ -34,7 +34,7 @@ path = "src/lib.rs"
 # that must. On macOS that surfaced as a wall of "symbol(s) not found for
 # architecture arm64" from any `cargo test`, so the Rust unit tests could not
 # be run locally at all on the platform CONTRIBUTING tells you to run them on.
-pyo3   = { version = "0.29", features = ["abi3-py310"] }
+pyo3   = { version = "0.29", features = ["abi3-py311"] }
 memchr = "2.7"
 # No memmap2. It was declared and never used -- `parser.rs` streams plain and
 # gzip input alike through a ~1 MiB window (gzip via flate2), and there is no

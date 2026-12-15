@@ -252,8 +252,8 @@ DuckDB versions and the database file
 
 A GFFBase database is a DuckDB file, and DuckDB 2 changed the file format.
 
-- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x**, and 1.x
-  is all Python 3.10 can install. Opening one raises ``SchemaVersionError``
+- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x**. Opening
+  one raises ``SchemaVersionError``
   naming both ways out: upgrade DuckDB (``pip install --upgrade
   'duckdb>=2.0.1'``, on Python 3.11 or later), or rebuild the database from its
   annotation file under the DuckDB you have.

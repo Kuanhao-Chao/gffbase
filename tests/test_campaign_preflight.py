@@ -518,7 +518,7 @@ def test_input_verification_is_descriptor_bound_and_rejects_aliases(tmp_path: Pa
 
 
 def test_candidate_wheel_is_hashed_from_a_no_follow_snapshot(tmp_path: Path) -> None:
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_x86_64.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(
             "gffbase-0.3.0.dist-info/METADATA",

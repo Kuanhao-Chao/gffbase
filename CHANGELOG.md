@@ -7,6 +7,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Removed
+
+- **Python 3.10.** GFFBase now needs Python 3.11 or later: 3.10 reached end of
+  life on 2026-10-01, and DuckDB 2 and PyArrow 26 already need 3.11. On 3.10,
+  pip keeps installing 0.3.x. The wheels are now tagged `cp311-abi3`.
+
+### Testing and CI
+
+- **Python 3.11 is the floor everywhere.** CI tests 3.11, 3.12 and 3.14, with
+  Windows on 3.11; the qualification and release-wheel jobs cover 3.11 through
+  3.14; the floors job runs DuckDB 1.4.1 and PyArrow 18.1.0 on 3.11. Every
+  floating cell now resolves DuckDB 2, so the pinned DuckDB 1.5 cells and the
+  floors job keep 1.x tested. A test checks that `requires-python`, the
+  classifiers, the wheel tag, mypy, ruff and the release inspector state the
+  same floor.
+
 ## [0.3.1] — 2026-12-21
 
 DuckDB 2 support. On Python 3.11 and later, `pip install gffbase` resolves

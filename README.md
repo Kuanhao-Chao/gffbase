@@ -28,7 +28,7 @@ one import line.
 pip install gffbase
 ```
 
-Universal `abi3` wheels: one binary per platform covers CPython 3.10 through
+Universal `abi3` wheels: one binary per platform covers CPython 3.11 through
 3.14, and no Rust toolchain is needed. Source and development builds are in the
 [installation guide](https://khchao.com/gffbase/content/installation.html).
 
@@ -50,7 +50,6 @@ from gffbase import create_db
 
 # Ingest a GTF or GFF3 — format auto-detected, gzip transparent.
 with create_db("gencode.v49.basic.annotation.gtf.gz", "gencode.duckdb") as db:
-
     # Walk one gene's hierarchy. GENCODE ids carry their version.
     for tx in db.children("ENSG00000139618.19", level=1, featuretype="transcript"):
         print(tx.id, tx.start, tx.end)
@@ -83,6 +82,7 @@ exons = db.children_batched(
 # input id for each row, so per-transcript groups survive without N queries.
 
 import torch
+
 starts = torch.from_numpy(exons.column("start").to_numpy())
 ```
 

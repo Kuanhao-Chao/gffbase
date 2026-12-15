@@ -45,7 +45,7 @@ import json
 import random
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -640,7 +640,7 @@ def run_one(corpus: dict, args) -> dict:
         # the most recent write. Without this, a corpus that errored would keep
         # its stale row and publish it under a fresh, honest-looking stamp.
         "measured": {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
             "git_commit": _git_commit(),
             "git_dirty": _git_dirty(),
         },

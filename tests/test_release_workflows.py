@@ -375,27 +375,33 @@ def test_the_sdist_step_passes_only_options_maturin_sdist_accepts():
         )
 
 
-def test_release_artifacts_py_gets_a_toml_reader_on_python_3_10():
-    """`tools/release_artifacts.py` imports `tomllib`, falling back to `tomli`.
-
-    `tomllib` is 3.11+, and the install job ran the script on 3.10 with only
-    `packaging` installed -- so every Python 3.10 wheel-install check failed
-    with both imports missing, on every platform, after the wheels themselves
-    had built. Any job that may run the script below 3.11 must install `tomli`.
-    """
-    for job_name, job in _workflow("release-artifacts.yml")["jobs"].items():
-        runs = _commands(job)
-        if "tools/release_artifacts.py" not in runs:
-            continue
-        declared = [
-            str((step.get("with") or {}).get("python-version", ""))
-            for step in job.get("steps") or []
-            if "actions/setup-python" in step.get("uses", "")
-        ]
-        matrix = ((job.get("strategy") or {}).get("matrix") or {}).get("python-version") or []
-        versions = [v for v in declared if "$" not in v] + [str(v) for v in matrix]
-        if any(tuple(int(x) for x in v.split(".")[:2]) < (3, 11) for v in versions):
-            assert "tomli" in runs, f"release-artifacts.yml:{job_name} runs on 3.10 without tomli"
+def test_no_workflow_sets_up_a_python_below_the_package_floor():
+    """Python 3.10 left the supported range in 0.4.0. A job still on it would
+    test an interpreter pip refuses to install the package on -- or fail for
+    reasons no user meets, as the `tomli` backport the 3.10 jobs needed once
+    did on every platform."""
+    floor = (3, 11)
+    below = []
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        for job_name, job in _workflow(path.name)["jobs"].items():
+            matrix = (job.get("strategy") or {}).get("matrix") or {}
+            versions = [
+                str((step.get("with") or {}).get("python-version", ""))
+                for step in job.get("steps") or []
+                if "actions/setup-python" in step.get("uses", "")
+            ]
+            versions += [str(v) for v in matrix.get("python-version") or []]
+            versions += [
+                str(i["python-version"])
+                for i in matrix.get("include") or []
+                if "python-version" in i
+            ]
+            below += [
+                f"{path.name}:{job_name}:{v}"
+                for v in versions
+                if v and "$" not in v and tuple(int(x) for x in v.split(".")[:2]) < floor
+            ]
+    assert not below, f"jobs set up a Python below {floor}: {below}"
 
 
 @pytest.mark.parametrize("job_name", ["wheel-smoke", "sdist-smoke"])
@@ -427,12 +433,9 @@ def test_the_package_gate_builds_a_wheel_pypi_would_accept():
 
 
 def _test_extra() -> list:
-    from packaging.requirements import Requirement
+    import tomllib
 
-    try:
-        import tomllib
-    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-        import tomli as tomllib  # type: ignore[no-redef]
+    from packaging.requirements import Requirement
 
     with (REPO_ROOT / "pyproject.toml").open("rb") as stream:
         extra = tomllib.load(stream)["project"]["optional-dependencies"]["test"]
@@ -480,7 +483,7 @@ def test_reusable_qualification_has_the_literal_supported_compatibility_matrix()
     matrix = job["strategy"]["matrix"]
     assert matrix == {
         "os": ["ubuntu-latest", "macos-latest", "windows-latest"],
-        "python-version": ["3.10", "3.11", "3.12", "3.13", "3.14"],
+        "python-version": ["3.11", "3.12", "3.13", "3.14"],
         "spatial": ["rtree", "btree"],
     }
     assert job["runs-on"] == "${{ matrix.os }}"
@@ -550,13 +553,22 @@ def test_reusable_qualification_names_every_independent_release_gate():
 
 
 def test_ci_pins_a_duckdb_1_and_a_duckdb_2_cell_beside_the_floating_matrix():
-    """The floating cells test whatever DuckDB pip resolves -- 1.x on Python
-    3.10, 2.x on 3.11 and later -- so which line a cell covers changes under it
-    when DuckDB releases: 2.0 turned `main` red with no commit to point at.
-    The pinned cells keep both lines covered on a modern Python."""
+    """The floating cells test whatever DuckDB pip resolves, which changes
+    under them when DuckDB releases: 2.0 turned `main` red with no commit to
+    point at. Since Python 3.10 -- the one interpreter that still resolved
+    DuckDB 1.x -- left the matrix, every floating cell gets 2.x, and the
+    pinned 1.5 cells and the floors job are what keep 1.x covered."""
     job = _workflow("ci.yml")["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
     assert matrix["duckdb"] == ["floating"]
+    # The floor, a middle version and the newest; Windows runs at the floor.
+    assert matrix["python-version"] == ["3.11", "3.12", "3.14"]
+    windows_excluded = {
+        str(e["python-version"])
+        for e in matrix.get("exclude") or []
+        if e.get("os") == "windows-latest"
+    }
+    assert [v for v in matrix["python-version"] if v not in windows_excluded] == ["3.11"]
     assert {
         (i["os"], i["python-version"], i["spatial"], i["duckdb"]) for i in matrix["include"]
     } == {
@@ -712,12 +724,12 @@ def test_reusable_artifact_workflow_builds_each_release_target_once():
     assert not unguarded, f"uploads that would silently ship nothing: {unguarded}"
 
 
-def test_every_release_wheel_is_install_tested_on_five_supported_pythons():
+def test_every_release_wheel_is_install_tested_on_every_supported_python():
     workflow = _workflow("release-artifacts.yml")
     job = workflow["jobs"]["wheel-smoke"]
     matrix = job["strategy"]["matrix"]
     assert matrix["target"] == sorted(PLATFORMS_FOR_WORKFLOW)
-    assert matrix["python-version"] == ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    assert matrix["python-version"] == ["3.11", "3.12", "3.13", "3.14"]
     mapping = {item["target"]: item["runner"] for item in matrix["include"]}
     assert mapping == PLATFORMS_FOR_WORKFLOW
     commands = _commands(job)

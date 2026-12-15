@@ -179,7 +179,7 @@ jobs:
       matrix:
         target:
           [linux-aarch64, linux-x86_64, macos-arm64, macos-x86_64, windows-x86_64]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - target: linux-aarch64
             runner: ubuntu-24.04-arm
@@ -214,8 +214,7 @@ jobs:
       - name: Reinspect and install the exact wheel
         shell: bash
         run: |
-          # tools/release_artifacts.py needs a TOML reader; tomllib is 3.11+.
-          python -m pip install --upgrade pip 'packaging==25.0' 'tomli>=2; python_version < "3.11"'
+          python -m pip install --upgrade pip 'packaging==25.0'
           python tools/release_artifacts.py inspect \
             --artifact-dir "$WHEEL_DIR" \
             --expected-version "$EXPECTED_VERSION" \

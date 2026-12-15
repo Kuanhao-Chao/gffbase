@@ -270,8 +270,8 @@ _NEWER_STORAGE = "Trying to read a database file with version number"
 def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """Open the database file at `path`.
 
-    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x and
-    opened under 1.x, which is all Python 3.10 can install -- fails in DuckDB
+    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x in
+    its own storage format and opened under 1.x -- fails in DuckDB
     with "version number 999, but we can only read versions between 64 and
     68". That is raised here as a `SchemaVersionError` that says what happened
     and what to do.

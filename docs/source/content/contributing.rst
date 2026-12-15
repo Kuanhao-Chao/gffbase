@@ -51,7 +51,7 @@ By participating in this project, you agree to abide by our
 
 You will need:
 
-- **Python 3.10 – 3.14** (any one of them; the CI matrix tests 3.10 / 3.12 / 3.14)
+- **Python 3.11 – 3.14** (any one of them; the CI matrix tests 3.11 / 3.12 / 3.14)
 - **Rust >= 1.83** with ``cargo`` on ``$PATH``. Install via
   `rustup <https://rustup.rs/>`__.
 
@@ -63,7 +63,7 @@ Verify:
 
 .. code-block:: bash
 
-   python --version          # 3.10-3.14
+   python --version          # 3.11-3.14
    rustc --version           # >= 1.83
    maturin --version         # ≥ 1.5
 
@@ -96,7 +96,7 @@ Verify:
    pip install -e .[dev,test]
 
    # The docs extra is separate on purpose: Sphinx 9 requires Python >= 3.12,
-   # while the package floor is 3.10. On 3.10 or 3.11 the line above is
+   # while the package floor is 3.11. On 3.11 the line above is
    # everything you need, and `pip install -e .[dev,test,docs]` would fail to
    # resolve rather than skip the docs.
    pip install -e .[docs]          # Python >= 3.12 only
