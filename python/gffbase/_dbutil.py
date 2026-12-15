@@ -36,10 +36,14 @@ object is not subscriptable`` instead of anything a caller can act on.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import re
+import sys
+import threading
 import warnings
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -121,6 +125,77 @@ def scalar_or(
 #: `execute()` result.
 _DBAPI_ARROW_ADVISORY = "Arrow output on a DB-API result"
 
+#: The one filter that silences that advisory: its message, raised from this
+#: module -- DuckDB attributes a warning to the Python frame that called it,
+#: which for gffbase's conversions is `to_arrow` below -- and nothing else. A
+#: caller's own `to_arrow_table()` still gets DuckDB's advice.
+_ADVISORY_FILTER = (
+    "ignore",
+    re.compile(re.escape(_DBAPI_ARROW_ADVISORY), re.IGNORECASE),
+    UserWarning,
+    re.compile(re.escape(__name__) + r"\Z"),
+    0,
+)
+_advisory_lock = threading.Lock()
+_advisory_holders = 0
+
+
+def _warning_filters() -> list[Any]:
+    # Looked up on every use: `catch_warnings()` replaces the module's list.
+    # typeshed declares it a Sequence; it is the list the warnings machinery
+    # reads.
+    return cast("list[Any]", warnings.filters)
+
+
+def _drop_advisory_filter() -> None:
+    try:
+        _warning_filters().remove(_ADVISORY_FILTER)
+    except ValueError:  # not there: a caller's catch_warnings() swapped the list
+        pass
+
+
+@contextlib.contextmanager
+def _advisory_silenced():
+    """Silence DuckDB 2's Arrow advisory for gffbase's own conversions, from
+    any number of threads at once.
+
+    This used to be `warnings.catch_warnings()`, which saves the whole filter
+    list on entry and puts it back on exit -- global state, not thread-safe.
+    Two threads converting at once could restore each other's lists: the
+    advisory reached one of them (an exception under ``-W error``), gffbase's
+    filter stayed behind for good, or filters added meanwhile were undone.
+    Instead, each caller moves `_ADVISORY_FILTER` to the front of the list and
+    the last one out removes it, touching nothing else. The registry version
+    is left alone: the filter only ever silences this module's advisory.
+
+    Under ``-X context_aware_warnings`` (Python 3.14 on), filters belong to the
+    thread's context, `catch_warnings()` is thread-safe, and a change to the
+    global list would not be seen inside a caller's own `catch_warnings()`, so
+    that is used instead.
+    """
+    global _advisory_holders
+    if getattr(sys.flags, "context_aware_warnings", False):
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=_ADVISORY_FILTER[1].pattern,
+                category=UserWarning,
+                module=_ADVISORY_FILTER[3].pattern,
+            )
+            yield
+        return
+    with _advisory_lock:
+        _drop_advisory_filter()
+        _warning_filters().insert(0, _ADVISORY_FILTER)
+        _advisory_holders += 1
+    try:
+        yield
+    finally:
+        with _advisory_lock:
+            _advisory_holders -= 1
+            if not _advisory_holders:
+                _drop_advisory_filter()
+
 
 def to_arrow(result):
     """The rest of an `execute()` result as a `pyarrow.Table`, read to its end.
@@ -133,14 +208,13 @@ def to_arrow(result):
     `execute()` deliberately: every batched query binds parameters, and with
     parameters `con.sql()` materializes eagerly on 1.x. On MANE, a
     5,000-anchor `children_batched` took 346 ms that way against 61 ms here
-    (and 87 against 70 ms on 2.0.1). The advisory is silenced at this one
-    call, nowhere else.
+    (and 87 against 70 ms on 2.0.1). The advisory is silenced for this call
+    only, and safely from several threads (`_advisory_silenced`).
     """
     method = getattr(result, "to_arrow_table", None)
     if method is None:  # DuckDB 1.4
         return result.fetch_arrow_table()
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message=_DBAPI_ARROW_ADVISORY, category=UserWarning)
+    with _advisory_silenced():
         return method()
 
 

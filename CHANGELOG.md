@@ -26,7 +26,9 @@ read-only.
   reads every result it starts to its end, and converts results with
   whichever method the installed DuckDB has. On DuckDB 2.0.1 the default suite
   went from 71 failing tests to none, and `update()` no longer warns about an
-  extra Arrow copy on every call.
+  extra Arrow copy on every call. That advice is silenced only for GFFBase's
+  own conversions, safely on any number of threads; your own
+  `to_arrow_table()` calls still get it.
 - **Coalescing left relations pointing at ids it had fused away.**
   `gffbase migrate --coalesce` left `edges` and `closure` rows naming them,
   visible through `relations_compat`, `execute()` and `export_sqlite()` and

@@ -33,6 +33,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
 import warnings
 from pathlib import Path
 
@@ -52,6 +53,7 @@ RESOURCE_IN_USE = getattr(duckdb, "ResourceInUseException", None)
 needs_open_result_rule = pytest.mark.skipif(
     RESOURCE_IN_USE is None, reason="DuckDB < 2.0 has no open-result rule"
 )
+ON_DUCKDB_1 = duckdb.__version__.startswith("1.")
 
 
 @pytest.fixture
@@ -119,6 +121,183 @@ def test_to_polars_and_to_pandas_match_the_arrow_rows():
     assert isinstance(df, pd.DataFrame)
     assert df["n"].tolist() == [0, 1, 2, 3]
     assert_connection_free(con)
+
+
+# ---------------------------------------------------------------------------
+# DuckDB 2's Arrow advisory: silenced for gffbase's own call, on any thread
+# ---------------------------------------------------------------------------
+
+
+class _AdvisingResult:
+    """Stands in for a DuckDB 2 `execute()` result: `to_arrow_table()` raises
+    the copy advisory from its caller's frame -- as DuckDB does, so the warning
+    is attributed to `gffbase._dbutil` -- after `release` is set, which lets a
+    test hold conversions open and overlap them in a set order. Each call's
+    text is distinct, so no warning registry can hide one."""
+
+    def __init__(self, n, release=None):
+        self.n = n
+        self.inside = threading.Event()
+        self.release = release
+
+    def to_arrow_table(self):
+        self.inside.set()
+        if self.release is not None:
+            assert self.release.wait(timeout=30)
+        advisory = f"{_dbutil._DBAPI_ARROW_ADVISORY} (call {self.n})"
+        warnings.warn(advisory, UserWarning, stacklevel=2)
+        return pa.table({"n": [self.n]})
+
+
+def _converting(result):
+    thread = threading.Thread(target=_dbutil.to_arrow, args=(result,))
+    thread.start()
+    assert result.inside.wait(timeout=30)
+    return thread
+
+
+def test_a_thread_finishing_does_not_unsilence_another():
+    """`catch_warnings()` put back the filter list it found on entry, so when
+    an earlier conversion finished first it took the later one's filter with
+    it: the advisory reached the later thread's caller, and that thread's exit
+    then restored the earlier filter for good."""
+    first_release, second_release = threading.Event(), threading.Event()
+    first = _AdvisingResult(1, first_release)
+    second = _AdvisingResult(2, second_release)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        before = list(warnings.filters)
+        try:
+            one = _converting(first)
+            two = _converting(second)
+            first_release.set()
+            one.join(timeout=30)
+        finally:
+            first_release.set()
+            second_release.set()
+        two.join(timeout=30)
+        after = list(warnings.filters)
+    assert not [str(w.message) for w in caught]
+    assert after == before
+
+
+def test_threads_converting_at_once_leave_other_filters_alone():
+    """Filters added while gffbase converts results on other threads must
+    survive, and gffbase's own must not stay behind."""
+    release = threading.Event()
+    results = [_AdvisingResult(n, release) for n in range(6)]
+    tables = {}
+
+    def convert(result):
+        tables[result.n] = _dbutil.to_arrow(result).to_pydict()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        before = list(warnings.filters)
+        workers = [threading.Thread(target=convert, args=(r,)) for r in results]
+        for worker in workers:
+            worker.start()
+        try:
+            for result in results:
+                assert result.inside.wait(timeout=30)
+            warnings.filterwarnings("ignore", message="added while gffbase converts")
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(timeout=30)
+        after = list(warnings.filters)
+    assert tables == {n: {"n": [n]} for n in range(6)}
+    assert not [str(w.message) for w in caught]
+    assert [f for f in before if f not in after] == []
+    assert [f[1].pattern for f in after if f not in before] == ["added while gffbase converts"]
+
+
+def test_the_advisory_is_silenced_only_where_gffbase_raises_it():
+    """While gffbase converts a result on one thread, the same advice raised
+    anywhere else -- here, by the caller's own code -- still gets through."""
+    release = threading.Event()
+    held = _AdvisingResult(0, release)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            worker = _converting(held)
+            warnings.warn(
+                f"{_dbutil._DBAPI_ARROW_ADVISORY} (the caller's own)", UserWarning, stacklevel=1
+            )
+        finally:
+            release.set()
+        worker.join(timeout=30)
+    assert [str(w.message) for w in caught] == [
+        f"{_dbutil._DBAPI_ARROW_ADVISORY} (the caller's own)"
+    ]
+
+
+@pytest.mark.skipif(ON_DUCKDB_1, reason="DuckDB < 2.0 has no Arrow advisory")
+def test_a_callers_own_arrow_conversion_still_gets_duckdbs_advice():
+    con = duckdb.connect()
+    release = threading.Event()
+    held = _AdvisingResult(0, release)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            worker = _converting(held)
+            con.execute("SELECT 1 AS a").to_arrow_table()
+        finally:
+            release.set()
+        worker.join(timeout=30)
+    assert [w for w in caught if _dbutil._DBAPI_ARROW_ADVISORY in str(w.message)]
+
+
+def test_the_advisory_stays_silenced_under_error_filters_and_context_aware_warnings():
+    """`-W error` must not turn gffbase's own advisory into an exception, and
+    under Python 3.14's `-X context_aware_warnings` -- where filters belong to
+    a thread's context -- every thread's conversion stays silent too. Older
+    Pythons ignore the `-X` option, so there the second run repeats the first."""
+    code = textwrap.dedent(
+        """
+        import threading, warnings
+        import pyarrow as pa
+        from gffbase import _dbutil
+
+        class Advising:
+            def __init__(self, n, barrier):
+                self.n, self.barrier = n, barrier
+            def to_arrow_table(self):
+                self.barrier.wait(timeout=30)
+                advisory = f"{_dbutil._DBAPI_ARROW_ADVISORY} (call {self.n})"
+                warnings.warn(advisory, UserWarning, stacklevel=2)
+                return pa.table({"n": [self.n]})
+
+        before = list(warnings.filters)
+        barrier = threading.Barrier(4)
+        tables, errors = {}, []
+        def convert(n):
+            try:
+                tables[n] = _dbutil.to_arrow(Advising(n, barrier)).to_pydict()
+            except Exception as exc:
+                errors.append(repr(exc))
+        workers = [threading.Thread(target=convert, args=(n,)) for n in range(4)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=60)
+        assert not errors, errors
+        assert tables == {n: {"n": [n]} for n in range(4)}, tables
+        assert list(warnings.filters) == before
+        print("ok")
+        """
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"}
+    for flags in ([], ["-X", "context_aware_warnings=1"]):
+        proc = subprocess.run(
+            [sys.executable, *flags, "-W", "error::UserWarning", "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+            env=env,
+            timeout=120,
+        )
+        assert proc.returncode == 0 and proc.stdout.strip() == "ok", (flags, proc.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +516,6 @@ def test_importing_gffbase_under_duckdb_2_0_0_warns():
 # ---------------------------------------------------------------------------
 
 BUILT_BY_DUCKDB_2 = DATA / "duckdb2" / "hierarchy.duckdb.gz"
-ON_DUCKDB_1 = duckdb.__version__.startswith("1.")
 
 
 @pytest.fixture
