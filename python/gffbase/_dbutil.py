@@ -262,6 +262,51 @@ def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
         ) from exc
 
 
+#: The storage format of a database file gffbase creates under DuckDB 2: the
+#: newest one DuckDB 1.4.1, the oldest DuckDB gffbase supports, can read. Left
+#: to itself DuckDB 2 writes its own format, which no 1.x release opens; under
+#: 1.x, DuckDB's default is already readable by every supported DuckDB, so it
+#: is left alone there. On MANE this format answered identically on 1.4.1,
+#: 1.5.5 and 2.0.1, as fast as DuckDB 2's own, in a file 6% larger.
+PORTABLE_STORAGE_VERSION = "v1.4.0"
+
+#: The DuckDB setting that picks a new file's storage format. DuckDB reads it
+#: only while creating a file -- set any later, it changes nothing about the
+#: file -- so `create` passes it when connecting.
+STORAGE_SETTING = "storage_compatibility_version"
+
+
+def storage_version_for(path: str, settings: dict | None = None) -> str | None:
+    """The `storage_compatibility_version` a new database at `path` gets.
+
+    The one in `settings` (`create_db(pragmas=...)`) if there is one;
+    otherwise `PORTABLE_STORAGE_VERSION` under DuckDB 2, and ``None`` -- DuckDB's
+    own default -- under 1.x or for an in-memory database, which has no file.
+    """
+    if path == ":memory:":
+        return None
+    for key, value in (settings or {}).items():
+        if str(key).lower() == STORAGE_SETTING:
+            return str(value)
+    if int(duckdb.__version__.split(".")[0]) >= 2:
+        return PORTABLE_STORAGE_VERSION
+    return None
+
+
+def create(path: str, settings: dict | None = None) -> duckdb.DuckDBPyConnection:
+    """Connect to the database file about to be created at `path`, or to an
+    in-memory database, in the storage format `storage_version_for` picks.
+
+    DuckDB keeps a file's format when it later writes to it, so a file built
+    portable stays portable through `update()`, `gffbase migrate` and
+    coalescing under DuckDB 2.
+    """
+    version = storage_version_for(path, settings)
+    if version is None:
+        return duckdb.connect(path)
+    return duckdb.connect(path, config={STORAGE_SETTING: version})
+
+
 #: What DuckDB says when a database file is in a newer storage format than it
 #: can read (1.4 through 2.0 all use this wording).
 _NEWER_STORAGE = "Trying to read a database file with version number"
@@ -285,10 +330,12 @@ def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
 
         raise SchemaVersionError(
             f"{path} was written by a newer DuckDB than the installed {duckdb.__version__} "
-            "can read -- a database built under DuckDB 2.x cannot be opened by DuckDB 1.x. "
-            "Upgrade DuckDB here (pip install --upgrade 'duckdb>=2.0.1'; DuckDB 2 needs "
-            "Python 3.11 or later), or rebuild the database from its annotation file "
-            "under this DuckDB."
+            "can read -- in practice, by DuckDB 2 in its own storage format, which "
+            "DuckDB 1.x cannot open. Upgrade DuckDB here (pip install --upgrade "
+            "'duckdb>=2.0.1'), or rebuild the database from its annotation file: "
+            "GFFBase builds files every supported DuckDB can open, under DuckDB 2 too, "
+            "unless create_db(pragmas={'storage_compatibility_version': ...}) asks for "
+            "another format."
         ) from exc
 
 

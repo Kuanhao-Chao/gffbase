@@ -512,6 +512,106 @@ def test_importing_gffbase_under_duckdb_2_0_0_warns():
 
 
 # ---------------------------------------------------------------------------
+# A new file's storage format: portable under DuckDB 2, chosen by pragmas
+# ---------------------------------------------------------------------------
+
+
+def _storage_version(path) -> str:
+    con = duckdb.connect(str(path), read_only=True)
+    try:
+        return _dbutil.scalar(
+            con,
+            "SELECT tags['storage_version'] FROM duckdb_databases() "
+            "WHERE database_name = current_database()",
+        )
+    finally:
+        con.close()
+
+
+def _plain_file(path, **config) -> str:
+    """The storage version DuckDB itself gives a new file, with `config`."""
+    con = duckdb.connect(str(path), config=config) if config else duckdb.connect(str(path))
+    con.execute("CREATE TABLE t AS SELECT 1 AS a")
+    con.close()
+    return _storage_version(path)
+
+
+def test_the_portable_format_is_the_newest_the_oldest_supported_duckdb_reads():
+    """`PORTABLE_STORAGE_VERSION` must be readable by the DuckDB floor in
+    pyproject.toml, and should move with it: a newer floor reads newer formats."""
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    duck = next(r for r in map(Requirement, project["dependencies"]) if r.name == "duckdb")
+    floor = min(Version(spec.version) for spec in duck.specifier if spec.operator == ">=")
+    portable = Version(_dbutil.PORTABLE_STORAGE_VERSION.removeprefix("v"))
+    assert portable <= floor
+    assert (portable.major, portable.minor) == (floor.major, floor.minor)
+
+
+def test_a_new_file_is_portable_under_duckdb_2_and_duckdbs_default_under_1(tmp_path):
+    """Left to itself, DuckDB 2 writes its own format, which no DuckDB 1.x
+    opens; DuckDB 1.x's default is already readable by every supported DuckDB."""
+    create_db(str(DATA / "hierarchy.gff3"), str(tmp_path / "built.duckdb")).close()
+    expected = (
+        _plain_file(tmp_path / "plain.duckdb")
+        if ON_DUCKDB_1
+        else f"{_dbutil.PORTABLE_STORAGE_VERSION}+"
+    )
+    assert _storage_version(tmp_path / "built.duckdb") == expected
+
+
+@pytest.mark.parametrize("version", ["v1.2.0", "latest"])
+def test_pragmas_choose_a_new_files_storage_format(tmp_path, version):
+    """DuckDB reads `storage_compatibility_version` only while it creates a
+    file; set afterwards, as `pragmas=` used to be, it changed nothing."""
+    create_db(
+        str(DATA / "hierarchy.gff3"),
+        str(tmp_path / "built.duckdb"),
+        pragmas={"storage_compatibility_version": version},
+    ).close()
+    expected = _plain_file(tmp_path / "plain.duckdb", storage_compatibility_version=version)
+    assert _storage_version(tmp_path / "built.duckdb") == expected
+
+
+def test_writes_keep_a_files_storage_format(tmp_path):
+    """DuckDB keeps a file's format when it writes to it, so a portable file
+    stays portable through `update()` -- and an older file, older."""
+    path = str(tmp_path / "built.duckdb")
+    create_db(
+        str(DATA / "hierarchy.gff3"), path, pragmas={"storage_compatibility_version": "v1.2.0"}
+    ).close()
+    db = gffbase.FeatureDB(path)
+    db.update([feature_from_line("chrZ\tsrc\tgene\t1\t100\t.\t+\t.\tID=later")])
+    db.conn.execute("CHECKPOINT")
+    db.close()
+    assert _storage_version(path) == "v1.2.0+"
+    assert "later" in gffbase.FeatureDB(path, read_only=True)
+
+
+def test_an_unknown_storage_version_is_refused_and_leaves_no_file(tmp_path):
+    with pytest.raises(duckdb.InvalidInputException, match="v9.9.9"):
+        create_db(
+            str(DATA / "hierarchy.gff3"),
+            str(tmp_path / "built.duckdb"),
+            pragmas={"storage_compatibility_version": "v9.9.9"},
+        )
+    assert sorted(path.name for path in tmp_path.iterdir()) == []
+
+
+def test_an_in_memory_database_ignores_the_storage_setting():
+    db = create_db(
+        str(DATA / "hierarchy.gff3"),
+        ":memory:",
+        pragmas={"storage_compatibility_version": "v1.2.0"},
+    )
+    assert "g1" in db
+
+
+# ---------------------------------------------------------------------------
 # A database built under DuckDB 2 is one-way: 1.x cannot read its storage
 # ---------------------------------------------------------------------------
 
@@ -548,6 +648,10 @@ def test_duckdb_1_says_why_it_cannot_open_a_duckdb_2_file(built_by_duckdb_2, ope
 
 @pytest.mark.skipif(ON_DUCKDB_1, reason="DuckDB 1.x cannot read this file")
 def test_duckdb_2_opens_and_queries_its_own_file(built_by_duckdb_2):
+    # The fixture must stay in DuckDB 2's own format, or the 1.x test above
+    # proves nothing: regenerated without `storage_compatibility_version`
+    # 'latest', gffbase now writes a file DuckDB 1.x opens.
+    assert _storage_version(built_by_duckdb_2) == "v2.0.0+"
     db = gffbase.FeatureDB(built_by_duckdb_2, read_only=True)
     assert {f.id for f in db.children("g1", level=1)} == {"t1", "t2"}
     assert db.children_batched(["g1"]).num_rows == 7

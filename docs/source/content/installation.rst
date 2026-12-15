@@ -181,12 +181,13 @@ DuckDB 2
 ~~~~~~~~
 
 pip installs DuckDB 2 on every supported Python; an environment that pins
-DuckDB 1.4.1 to 1.5.x keeps working. Two things differ:
+DuckDB 1.4.1 to 1.5.x keeps working. Two things to know:
 
 - **DuckDB 2.0.0 is excluded.** It could miss rows holding NULL values when
   filtering tables in files DuckDB 1.x wrote, and every GFFBase database built
   under DuckDB 1.x is such a file. 2.0.1 fixed it. ``import gffbase`` warns if
   2.0.0 is installed anyway.
-- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x.** One
-  built under 1.x works under both. See
+- **Database files work under both.** Under DuckDB 2, ``create_db`` writes
+  the file in a format DuckDB 1.4.1 and later can open, rather than DuckDB 2's
+  own, which DuckDB 1.x cannot. See
   :ref:`connections--duckdb-versions-and-the-database-file`.

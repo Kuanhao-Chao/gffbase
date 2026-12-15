@@ -7,11 +7,27 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- **Database files built under DuckDB 2 open under DuckDB 1.x too.** Under
+  DuckDB 2, `create_db` now writes the file in DuckDB 1.4's storage format
+  (`v1.4.0`) rather than DuckDB 2's own, which no DuckDB 1.x opens. Every
+  supported DuckDB, 1.4.1 and later, opens it; on MANE it answered identically
+  under 1.4.1, 1.5.5 and 2.0.1, as fast as a file in DuckDB 2's format, and was
+  6% larger. `pragmas={"storage_compatibility_version": ...}` chooses another
+  format, `"latest"` for DuckDB 2's own, and is now applied while the file is
+  created, the only time DuckDB reads it; applied afterwards, as before, it
+  changed nothing. Under DuckDB 1.x the default is unchanged. The DuckDB
+  versions page shows how to copy an existing file in DuckDB 2's format into a
+  portable one.
+
 ### Removed
 
 - **Python 3.10.** GFFBase now needs Python 3.11 or later: 3.10 reached end of
   life on 2026-10-01, and DuckDB 2 and PyArrow 26 already need 3.11. On 3.10,
   pip keeps installing 0.3.x. The wheels are now tagged `cp311-abi3`.
+
+### Fixed
 
 ### Testing and CI
 

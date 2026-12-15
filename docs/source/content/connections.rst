@@ -250,22 +250,50 @@ query is never refused.
 DuckDB versions and the database file
 -------------------------------------
 
-A GFFBase database is a DuckDB file, and DuckDB 2 changed the file format.
+A GFFBase database is a DuckDB file. DuckDB 2 has its own storage format, which
+DuckDB 1.x cannot read, so ``create_db`` does not use it by default: under
+DuckDB 2 it writes the file in DuckDB 1.4's format, ``v1.4.0``, which every
+DuckDB GFFBase supports can open -- 1.4.1 and later, 2.x included. Under DuckDB
+1.x it keeps DuckDB's own default, which they all open too. On MANE, a file in
+DuckDB 1.4's format answered identically under DuckDB 1.4.1, 1.5.5 and 2.0.1,
+and as fast under DuckDB 2 as one in DuckDB 2's format; it was 6% larger.
 
-- **A database built under DuckDB 2 cannot be opened by DuckDB 1.x**. Opening
-  one raises ``SchemaVersionError``
-  naming both ways out: upgrade DuckDB (``pip install --upgrade
-  'duckdb>=2.0.1'``, on Python 3.11 or later), or rebuild the database from its
-  annotation file under the DuckDB you have.
-- **A database built under DuckDB 1.x works under both.** DuckDB 2 reads it
-  and writes to it -- ``update()``, ``gffbase migrate``, coalescing -- without
-  changing its format, so DuckDB 1.x can still open it afterwards. Rebuilding
-  it under DuckDB 2, with ``create_db(..., force=True)``, makes a DuckDB 2 file.
+Writes keep a file's format: ``update()``, ``gffbase migrate`` and coalescing
+leave it in the format it was built in, under either DuckDB line.
 
-To move a database between environments on different DuckDB lines, build it
-under the older one. DuckDB's ``storage_compatibility_version`` setting does not
-help from GFFBase: it governs files created after it is set, and ``create_db``
-applies ``pragmas=`` after it has created the file.
+``storage_compatibility_version`` in ``pragmas=`` chooses another format:
+``"latest"`` for DuckDB 2's own, smaller format, which only DuckDB 2 can open,
+or an older one such as ``"v1.2.0"``. DuckDB reads this setting only while it
+creates a file, so GFFBase applies it then; set on a database that already
+exists, it changes nothing.
+
+.. code-block:: python
+
+   db = create_db(
+       HIERARCHY_PATH,
+       "annotation.duckdb",
+       pragmas={"storage_compatibility_version": "latest"},
+   )
+   db.close()
+
+**DuckDB 1.x cannot open a file in DuckDB 2's format** -- one built with
+``"latest"``, or by GFFBase 0.3.1 under DuckDB 2. Opening one raises
+``SchemaVersionError``, which names the ways out: upgrade DuckDB (``pip install
+--upgrade 'duckdb>=2.0.1'``), or rebuild the database from its annotation file.
+Without the annotation file, DuckDB 2 can copy the database into DuckDB 1.4's
+format, indexes included:
+
+.. code-block:: python
+
+   import duckdb
+
+   con = duckdb.connect()
+   con.execute("INSTALL spatial")  # the R-tree index needs the spatial extension
+   con.execute("LOAD spatial")
+   con.execute("ATTACH 'annotation.duckdb' AS old (READ_ONLY)")
+   con.execute("ATTACH 'portable.duckdb' AS new (STORAGE_VERSION 'v1.4.0')")
+   con.execute("COPY FROM DATABASE old TO new")
+   con.close()
 
 DuckDB 2.0.0 is excluded from GFFBase's requirements: it could miss rows
 holding NULL values when filtering tables in files DuckDB 1.x wrote, which

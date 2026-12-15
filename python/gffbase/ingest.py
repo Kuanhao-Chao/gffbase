@@ -40,6 +40,7 @@ import pyarrow as pa
 
 from gffbase import parser as _parser
 from gffbase._dbutil import (
+    STORAGE_SETTING,
     apply_settings,
     default_threads,
     fetch_one,
@@ -47,6 +48,7 @@ from gffbase._dbutil import (
     scalar,
     scalar_or,
 )
+from gffbase._dbutil import create as _create_database
 from gffbase._options import (
     IdSpecResolver,
     IngestOptions,
@@ -1640,7 +1642,9 @@ def _build_database(
     # scratch path it will rename from. Existence and `force` are decided
     # there, so that an ingest which fails never touches the real target.
     clock = _StageClock()
-    con = duckdb.connect(dbfn)
+    # The one place a database file is created, so the one place its storage
+    # format is chosen: portable under DuckDB 2 unless `pragmas` says otherwise.
+    con = _create_database(dbfn, options.pragmas)
     _apply_pragmas(con, options.pragmas)
     budget = _MemoryBudget(con, dbfn, options.pragmas)
     con.execute(DDL)
@@ -2431,7 +2435,8 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection, pragmas: dict | None = None):
     memory -- `pragmas={"memory_limit": "2GB"}` -- could not work: the
     ingest itself ran with DuckDB's default of 80% of RAM. Applied last, so an
     explicit `threads` wins over `GFFBASE_THREADS`. SQLite-only names are
-    skipped, as `FeatureDB.set_pragmas` skips them.
+    skipped, as `FeatureDB.set_pragmas` skips them, and so is the storage
+    format, which `_dbutil.create` has already applied while creating the file.
     """
     # DuckDB's defaults are kept except for threads: `default_threads()`
     # unless `pragmas` says otherwise.
@@ -2449,7 +2454,10 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection, pragmas: dict | None = None):
     except duckdb.Error:
         pass
     if pragmas:
-        apply_settings(con, pragmas)
+        apply_settings(
+            con,
+            {key: value for key, value in pragmas.items() if str(key).lower() != STORAGE_SETTING},
+        )
 
 
 def _name_bare_gtf_parent(feat, options) -> None:
