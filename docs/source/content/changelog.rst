@@ -8,6 +8,11 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
+.. _changelog--unreleased:
+
+`Unreleased <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...HEAD>`__
+------------------------------------------------------------------------------
+
 .. _changelog--031:
 
 `0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-21
