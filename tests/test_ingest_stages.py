@@ -111,6 +111,26 @@ def test_a_file_ingest_runs_under_the_budget_and_hands_back_duckdbs_limit(tmp_pa
     assert _limit(con) == pytest.approx(default, rel=0.01)
 
 
+def test_release_hands_back_a_limit_duckdb_applies(tmp_path, monkeypatch):
+    """DuckDB 1.x's `RESET memory_limit` reports the default but leaves the
+    last limit in force, so what ran after `release` -- validation, the
+    stats, the checkpoint at close -- ran at the budget's limit. GENCODE's
+    INV-15a took 21 s rather than 1 under DuckDB 1.5.5."""
+    import duckdb
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "INGEST_MEMORY_LIMIT", 32 * 2**20)
+    dbfn = str(tmp_path / "r.duckdb")
+    con = duckdb.connect(dbfn)
+    budget = ingest._MemoryBudget(con, dbfn, None)
+    assert budget.active
+    con.execute("SELECT 1").fetchone()
+    budget.release()
+    # One aggregate state of 80 MB, which cannot spill: it needs the limit
+    # DuckDB reports, not the 32 MiB the budget held.
+    assert con.execute("SELECT len(list(range)) FROM range(10000000)").fetchone() == (10_000_000,)
+
+
 @pytest.mark.parametrize("case", ["in_memory", "caller_chose"])
 def test_the_budget_stays_out_of_the_way(case, tmp_path, monkeypatch):
     import duckdb
@@ -468,3 +488,26 @@ def test_a_fatal_error_building_the_rtree_is_not_a_reason_to_go_without(tmp_path
     with pytest.raises(duckdb.FatalException):
         _finalize_rtree(Invalidated())
     assert _finalize_rtree(NoSpatial()) is False
+
+
+def test_strict_validation_runs_with_duckdbs_own_limit(tmp_path, monkeypatch):
+    """Validation only reads, so the budget has nothing to protect there --
+    and under 512 MiB its checks spilled: GENCODE's took 33 s rather than 5,
+    and INV-6 could not run at all. It used to inherit the limit fusion had
+    raised to 4 GiB; fusion no longer needs to raise it."""
+    import duckdb
+    from gffbase import ingest, validate
+
+    seen = []
+    real = validate.validate_db
+
+    def spy(con, *args, **kwargs):
+        seen.append(_limit(con))
+        return real(con, *args, **kwargs)
+
+    monkeypatch.setattr(validate, "validate_db", spy)
+    path = tmp_path / "v.gff3"
+    path.write_text(GFF3)
+    from_file(str(path), str(tmp_path / "v.duckdb"), options=IngestOptions(mode="strict"))
+    assert seen == [pytest.approx(_limit(duckdb.connect()), rel=0.01)]
+    assert seen[0] > ingest.INGEST_MEMORY_LIMIT

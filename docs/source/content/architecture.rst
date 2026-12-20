@@ -112,7 +112,9 @@ Changing that order requires migration, mutation, round-trip, and validator
 tests because IDs embedded in an earlier structure cannot safely be repaired
 afterward.
 
-The primary key on ``features.id`` is added after the load. The closure is built
+The primary key on ``features.id`` is added after the load, and in strict mode
+after multipart fusion too, with the uniqueness it enforces checked before
+fusion runs. The closure is built
 one level at a time (``schema.build_closure``) and written sorted by descendant;
 edges are written sorted by parent. Indexes are single-column -- DuckDB never
 scans a multi-column one -- and built one at a time; ``attributes(feature_id)``,

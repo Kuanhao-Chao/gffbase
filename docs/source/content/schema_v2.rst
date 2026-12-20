@@ -332,6 +332,12 @@ makes the branches disjoint. Every physical-level consumer (``explode_segments``
 blob differs byte-for-byte from segment 0's. NCBI repeats identical attributes
 on every CDS line, so this keeps the row count effectively unchanged from v1.
 
+A strict-mode duplicate line's rows are written at load under ``(raw_id, occ)``:
+the logical id and segment they keep when the run is fused whole. Fusion then
+only drops the rows of segments that repeat segment 0. A run that has to be
+split is the exception, and it re-files only its own rows. Re-pointing every
+segment's rows after the load was 38.5 M rows on GENCODE v49 and needed 4 GiB.
+
 ``ord`` is new and load-bearing: v1 relies on physical insertion order to
 reproduce key order, which no SQL engine guarantees.
 
@@ -433,6 +439,10 @@ Over the physical lines sharing one ``ID``:
                AND COUNT(DISTINCT source) = 1
                AND COUNT(DISTINCT featuretype) = 1
                AND COUNT(DISTINCT strand) = 1
+
+The resolve pass evaluates each test as ``MIN(col) IS NOT NULL AND MIN(col) =
+MAX(col)``, which says the same thing (one distinct non-null value) and needs
+far less memory than ``COUNT(DISTINCT)``.
 
 ``ncbi_gff3.txt`` is the **negative** test: one id there is shared by a ``CDS``, a
 ``start_codon`` and a ``stop_codon``, and four separate ``gene`` rows at different
@@ -574,8 +584,16 @@ The resolve pass runs **before** ``EDGES_FROM_PARENT``, so edges and closure are
 built once against final logical ids and never need rewriting. GTF synthesis
 runs **after** resolve, so synthesized rows are never duplicate candidates.
 
-The pass is skipped entirely when no ``raw_id`` collided — the common case for
-every GTF corpus and for GENCODE GFF3.
+The pass is skipped entirely when no ``raw_id`` collided, which is the common
+case for every GTF corpus. GENCODE GFF3 is not such a file: every CDS and UTR
+line of a transcript shares one ``ID``, which makes 304 k runs in v49.
+
+In strict mode the pass also runs **before** the primary key on
+``features.id`` is built. Fusion deletes and rewrites ``features`` rows, and with
+the key in place every change also updated its index, which was most of the
+pass's time. Fusion relies on unique ids, so the uniqueness the key enforces is
+checked before the pass, and a duplicate fails with the same
+``DuplicateIDError``.
 
 ----
 

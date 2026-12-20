@@ -32,7 +32,9 @@ Ingest into a file runs under a DuckDB memory budget of **512 MB**. A step
 that needs more -- building the primary key or an index over tens of millions
 of ids -- is retried with the budget doubled, up to DuckDB's own limit, and
 checkpoints are taken at step boundaries so none of them can run short. The
-connection you get back uses DuckDB's default.
+steps that only read -- strict mode's validation and the closing statistics --
+and the checkpoint when the file is closed run with DuckDB's own limit, as
+does the connection you get back.
 
 Ingest wall time and peak resident memory at the defaults (8 threads, ingest
 only, median of repeated runs on the benchmark machine):

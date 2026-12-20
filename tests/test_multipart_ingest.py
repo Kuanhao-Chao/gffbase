@@ -564,3 +564,259 @@ def test_seg_idx_is_dense_and_starts_at_zero(name):
         ) WHERE lo <> 0 OR hi <> n - 1 OR d <> n
         """,
     ) == [(0,)]
+
+
+# ---------------------------------------------------------------------------
+# Where a segment's attribute rows are filed
+#
+# Load files a duplicate line's attribute rows under `(raw_id, occurrence)`,
+# the key they keep when the run is fused whole, so fusion does not move
+# them -- on GENCODE that move was 38.5 M rows and needed 4 GiB. A split
+# changes a line's position in its group, so the split path re-files its own
+# runs. Both load engines must file rows the same way.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["native", "python"])
+def engine(request, monkeypatch):
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "_USE_NATIVE_PRODUCER", request.param == "native")
+    return request.param
+
+
+def _notes(db):
+    return _rows(
+        db, "SELECT feature_id, seg_idx, value FROM attributes WHERE key='Note' ORDER BY ALL"
+    )
+
+
+def test_a_fused_run_keeps_each_lines_attributes_on_its_segment(tmp_path, engine):
+    src = (
+        "##gff-version 3\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x;Note=a\n"
+        "chr1\trs\tCDS\t300\t400\t.\t+\t1\tID=x;Note=b\n"
+        "chr1\trs\tCDS\t800\t900\t.\t+\t2\tID=x;Note=c\n"
+    )
+    db = create_db(_write(tmp_path, src), ":memory:", mode="strict")
+    assert _notes(db) == [("x", 0, "a"), ("x", 1, "b"), ("x", 2, "c")]
+    assert _rows(db, "SELECT DISTINCT feature_id FROM attributes") == [("x",)]
+
+
+def test_every_attribute_row_follows_its_line_through_a_split(tmp_path, engine):
+    """Lines of three key groups interleaved, each with its own column 9
+    except one that repeats segment 0's. After the split, a line's segment is
+    its position in its new group, not its occurrence in the file."""
+    src = (
+        "##gff-version 3\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x;Note=a\n"  # x, segment 0
+        "chr1\trs\tstart_codon\t100\t102\t.\t+\t0\tID=x;Note=b\n"  # x_1, segment 0
+        "chr1\trs\tCDS\t300\t400\t.\t+\t0\tID=x;Note=a\n"  # x, segment 1: repeats 0
+        "chr1\trs\tstart_codon\t500\t502\t.\t+\t0\tID=x;Note=d\n"  # x_1, segment 1
+        "chr1\trs\tCDS\t800\t900\t.\t+\t2\tID=x;Note=e\n"  # x, segment 2
+        "chr1\trs\tstop_codon\t901\t903\t.\t+\t0\tID=x;Note=f\n"  # x_2, alone
+    )
+    db = create_db(_write(tmp_path, src), ":memory:", mode="strict", on_multipart_conflict="split")
+    assert _notes(db) == [
+        ("x", 0, "a"),
+        ("x", 2, "e"),
+        ("x_1", 0, "b"),
+        ("x_1", 1, "d"),
+        ("x_2", 0, "f"),
+    ]
+    assert _rows(
+        db, "SELECT feature_id, seg_idx, attrs_same_as_seg0 FROM segments ORDER BY ALL"
+    ) == [("x", 0, True), ("x", 1, True), ("x", 2, False), ("x_1", 0, True), ("x_1", 1, False)]
+    assert _rows(db, "SELECT id, n_segments FROM features ORDER BY file_order") == [
+        ("x", 3),
+        ("x_1", 2),
+        ("x_2", 1),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Strict mode builds the primary key after fusion
+#
+# Fusion deletes and rewrites `features` rows; with the key in place, each
+# change also updated its index, which was most of fusion's time (on GENCODE
+# chr1-3, 22 s of 31 under DuckDB 1.5). So the key comes after, and the
+# uniqueness it would have checked first is checked first, with its error.
+# ---------------------------------------------------------------------------
+
+
+def test_strict_mode_fuses_before_building_the_key(tmp_path, monkeypatch):
+    from gffbase import ingest
+
+    seen = []
+    real = ingest._add_features_primary_key
+
+    def spy(con):
+        seen.append(con.execute("SELECT COUNT(*) FROM segments").fetchone()[0])
+        real(con)
+
+    monkeypatch.setattr(ingest, "_add_features_primary_key", spy)
+    create_db(_write(tmp_path, SPLIT_CDS), str(tmp_path / "s.duckdb"), mode="strict")
+    assert seen == [2]
+
+
+def _surrogates_collide(monkeypatch):
+    """A resolution defect: duplicates loaded under their bare id, as if the
+    surrogate collided. Only the Python loop builds surrogates in Python."""
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "_USE_NATIVE_PRODUCER", False)
+    monkeypatch.setattr(ingest, "_surrogate_id", lambda raw_id, occ: raw_id)
+
+
+@pytest.mark.parametrize("target", [":memory:", "file"])
+def test_a_duplicate_id_reaching_the_key_is_still_reported(tmp_path, monkeypatch, target):
+    """Unchecked, fusion would delete every row holding the duplicated id."""
+    from gffbase import DuplicateIDError
+
+    _surrogates_collide(monkeypatch)
+    dbfn = target if target == ":memory:" else str(tmp_path / "d.duckdb")
+    with pytest.raises(DuplicateIDError, match=r"^Duplicate ID cds1$"):
+        create_db(_write(tmp_path, SPLIT_CDS), dbfn, mode="strict")
+
+
+def test_the_duplicate_is_reported_before_a_multipart_conflict(tmp_path, monkeypatch):
+    from gffbase import DuplicateIDError
+
+    _surrogates_collide(monkeypatch)
+    src = (
+        "##gff-version 3\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x\n"
+        "chr1\trs\tstart_codon\t800\t900\t.\t+\t0\tID=x\n"
+    )
+    with pytest.raises(DuplicateIDError, match=r"^Duplicate ID x$"):
+        create_db(_write(tmp_path, src), ":memory:", mode="strict")
+
+
+# ---------------------------------------------------------------------------
+# Finding the runs
+# ---------------------------------------------------------------------------
+
+
+def test_a_run_is_fusable_exactly_when_each_key_column_has_one_non_null_value():
+    """`_multipart_runs` compares a NON-NULL `MIN` with `MAX`, the test the
+    `COUNT(DISTINCT col) = 1` it replaced made: NULLs are not a second value,
+    and a column of NULLs alone is not one."""
+    import duckdb
+    from gffbase.ingest import _multipart_runs
+
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE features (raw_id VARCHAR, file_order BIGINT, is_synthetic BOOLEAN, "
+        "seqid VARCHAR, source VARCHAR, featuretype VARCHAR, strand VARCHAR)"
+    )
+    rows = [
+        ("same", 1, False, "c", "s", "CDS", "+"),
+        ("same", 2, False, "c", "s", "CDS", "+"),
+        ("one_null", 3, False, "c", None, "CDS", "+"),
+        ("one_null", 4, False, "c", "s", "CDS", "+"),
+        ("all_null", 5, False, "c", None, "CDS", "+"),
+        ("all_null", 6, False, "c", None, "CDS", "+"),
+        ("differs", 7, False, "c", "s", "CDS", "+"),
+        ("differs", 8, False, "c", "s", "CDS", "-"),
+        ("alone", 9, False, "c", "s", "CDS", "+"),
+        ("synthetic", 10, False, "c", "s", "gene", "+"),
+        ("synthetic", 11, True, "c", "s", "gene", "+"),
+        (None, 12, False, "c", "s", "CDS", "+"),
+        (None, 13, False, "c", "s", "CDS", "+"),
+    ]
+    con.executemany("INSERT INTO features VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+    assert _multipart_runs(con) == [
+        ("same", 2, 1, True),
+        ("one_null", 2, 3, True),
+        ("all_null", 2, 5, False),
+        ("differs", 2, 7, False),
+    ]
+
+
+def _redundant_segments_db(dbfn: str, *, index: bool):
+    """1 000 features of 3 segments x 1 000 attribute rows, segment 1 repeating
+    segment 0: few redundant segments keep the join small, while their rows
+    touch every vector of the table. Returns the connection and the
+    definition of `attributes`; `expect` holds the rows that stay, numbered
+    in their order."""
+    import duckdb
+    from gffbase import schema
+
+    con = duckdb.connect(dbfn)
+    con.execute("SET threads = 2")
+    con.execute(schema.DDL)
+    if index:
+        con.execute("CREATE INDEX attributes_fid ON attributes(feature_id)")
+    con.execute(
+        """
+        INSERT INTO attributes (feature_id, key, value, idx, seg_idx, ord)
+        SELECT 'f' || (i // 3000), 'k', 'v' || i, (i % 2)::INTEGER,
+               ((i // 1000) % 3)::INTEGER, 0
+        FROM range(3000000) r(i)
+        """
+    )
+    con.execute(
+        """
+        CREATE TEMP TABLE __mp_rows AS
+        SELECT 'f' || f AS logical_id, s::BIGINT AS seg_idx, s = 1 AS same_as_seg0
+        FROM range(1000) a(f), range(3) b(s)
+        """
+    )
+    con.execute(
+        """
+        CREATE TEMP TABLE expect AS
+        SELECT ROW_NUMBER() OVER (ORDER BY rowid) - 1 AS rn, feature_id, value, idx
+        FROM attributes WHERE seg_idx <> 1
+        """
+    )
+    con.execute("CHECKPOINT")
+    return con, con.execute(_ATTRIBUTES_SQL).fetchall()
+
+
+_ATTRIBUTES_SQL = "SELECT sql FROM duckdb_tables() WHERE table_name = 'attributes'"
+
+
+def _kept_in_order(con) -> int:
+    return con.execute(
+        """
+        SELECT COUNT(*) FROM expect e JOIN attributes a
+          ON a.rowid = e.rn AND a.feature_id = e.feature_id AND a.value = e.value AND a.idx = e.idx
+        """
+    ).fetchone()[0]
+
+
+def test_dropping_redundant_segment_attributes_survives_the_budgets_retry(tmp_path, monkeypatch):
+    """The step that drops the rows of segments repeating segment 0 runs in the
+    budget's retried stage. As a DELETE it could not be retried: a DELETE that
+    runs out partway is not undone by ROLLBACK -- its rows stay marked -- and
+    the retry failed with "Conflict on tuple deletion!" (RefSeq, DuckDB 1.5.5;
+    2.0.1 too)."""
+    from gffbase import ingest
+
+    dbfn = str(tmp_path / "d.duckdb")
+    con, before = _redundant_segments_db(dbfn, index=False)
+    monkeypatch.setattr(ingest, "INGEST_MEMORY_LIMIT", 24 * 2**20)
+    budget = ingest._MemoryBudget(con, dbfn, None)
+    assert budget.active
+    budget.stage(lambda: ingest._drop_redundant_attribute_rows(con), {})
+    budget.release()
+
+    assert con.execute("SELECT COUNT(*) FROM attributes").fetchone() == (2000000,)
+    assert _kept_in_order(con) == 2000000
+    assert con.execute(_ATTRIBUTES_SQL).fetchall() == before
+
+
+def test_dropping_redundant_segment_attributes_keeps_the_tables_indexes(tmp_path):
+    """A database migrated from before 0.3.0 has `attributes_fid`, and its
+    `attributes` may not match `schema.DDL`: the table comes back with its own
+    definition and indexes, and the rows that stay in their order."""
+    from gffbase import ingest
+
+    con, before = _redundant_segments_db(str(tmp_path / "m.duckdb"), index=True)
+    ingest._drop_redundant_attribute_rows(con)
+
+    assert _kept_in_order(con) == 2000000
+    assert con.execute(_ATTRIBUTES_SQL).fetchall() == before
+    assert con.execute(
+        "SELECT index_name FROM duckdb_indexes() WHERE table_name = 'attributes'"
+    ).fetchall() == [("attributes_fid",)]

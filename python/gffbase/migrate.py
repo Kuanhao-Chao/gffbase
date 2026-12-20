@@ -325,7 +325,9 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
         _reconstruct_raw_ids(con)
         _record_run_rows(con)
         options = IngestOptions(mode="strict", on_multipart_conflict=on_multipart_conflict)
-        n = resolve_multipart(con, options, {}, has_spatial=_has_bbox(con))
+        n = resolve_multipart(
+            con, options, {}, has_spatial=_has_bbox(con), attributes_filed_by_line=True
+        )
         closure_rebuilt = _repoint_relations(con)
         con.execute(
             "INSERT OR REPLACE INTO meta(key, value) SELECT 'n_multipart', "

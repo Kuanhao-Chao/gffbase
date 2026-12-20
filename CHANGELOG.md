@@ -43,6 +43,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and 67 ms rather than 156 ms under 1.5.5; `children_batched` takes 167 ms
   rather than 328 ms, and 347 ms rather than 436 ms. Below those sizes, where a
   list is as fast or faster, nothing changes.
+- **Strict-mode ingest of files where many lines share an ID.** Strict mode
+  fuses the lines that share an ID into one multipart feature. On GENCODE v49's
+  GFF3, where every CDS and UTR line of a transcript shares one ID (304,468
+  such runs), that step takes 6.5 s rather than 208 s under DuckDB 1.5.5, and
+  5.1 s rather than 194 s under 2.0.1. The whole strict ingest takes 142 s
+  rather than 368 s, and 81 s rather than 289 s, with peak memory 3.1 GiB
+  rather than 4.1 and 4.6 GiB. The database is the same, row for row. Each
+  line's attribute rows are now written at load under the feature and segment
+  they keep after fusion, rather than re-pointed afterwards (38.5 M rows on
+  GENCODE). Fusion runs before the primary key on `features.id` is built,
+  since every row it changed also had to update that index. And the runs are
+  found with a query that fits in ingest's 512 MB starting budget, so the
+  budget is no longer raised and the step no longer redone after running out.
 
 ### Removed
 
@@ -51,6 +64,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   pip keeps installing 0.3.x. The wheels are now tagged `cp311-abi3`.
 
 ### Fixed
+
+- **Strict-mode ingest could fail with "Conflict on tuple deletion!".** When
+  lines that share an ID are fused, the attribute rows of segments that repeat
+  the first segment's are dropped. That was a DELETE inside a step the memory
+  budget retries with more memory if it runs out. A DELETE that runs out
+  partway is not undone by DuckDB's ROLLBACK (1.5.5 and 2.0.1): its rows stay
+  marked, and the retry failed. With fusion now starting at 512 MB, RefSeq
+  under DuckDB 1.5.5 did. The rows that stay are now copied into a fresh
+  table, in their order, which rolls back cleanly and needs less memory.
+
+- **The end of ingest ran at ingest's reduced memory limit (DuckDB 1.x).**
+  Ingest runs under a small memory budget and hands DuckDB's own limit back for
+  its last steps. Under DuckDB 1.x, `RESET memory_limit` reports the default
+  but leaves the lower limit in force, so the closing statistics and the
+  checkpoint when the file is closed ran at 512 MB, or whatever ingest had
+  raised it to. The limit is now set back explicitly, and strict mode's
+  validation, which used to run under the budget, now runs after it too.
 
 ### Testing and CI
 
