@@ -92,6 +92,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   classifiers, the wheel tag, mypy, ruff and the release inspector state the
   same floor.
 
+### Documentation
+
+- **Performance** explains why a loop that issues one statement per call is
+  slower under DuckDB 2: planning, binding included, and the optimizer cost
+  about twice what they do under DuckDB 1.5, per statement. It also says what
+  to do instead.
+
 ## [0.3.1] — 2026-12-21
 
 DuckDB 2 support. On Python 3.11 and later, `pip install gffbase` resolves

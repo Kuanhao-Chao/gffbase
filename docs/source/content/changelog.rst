@@ -116,6 +116,16 @@ Testing and CI
   classifiers, the wheel tag, mypy, ruff and the release inspector state the
   same floor.
 
+.. _changelog--unreleased-documentation:
+
+Documentation
+~~~~~~~~~~~~~
+
+- **Performance** explains why a loop that issues one statement per call is
+  slower under DuckDB 2: planning, binding included, and the optimizer cost
+  about twice what they do under DuckDB 1.5, per statement. It also says what
+  to do instead.
+
 .. _changelog--031:
 
 `0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-21

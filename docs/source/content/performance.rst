@@ -326,6 +326,27 @@ is a DuckDB statement. Bring those into one query with the batched API.
 
 ----
 
+.. _performance--duckdb-2-per-statement-cost:
+
+DuckDB 2 and the cost of one statement
+--------------------------------------
+
+Under DuckDB 2.0 each statement costs more to prepare than under 1.5. On the
+same MANE file, with one thread, a point lookup by id takes 361 µs rather than
+256 µs, and ``db[id]`` 304 µs rather than 210 µs. DuckDB's own profiler puts the
+difference in planning, binding included (92 µs rather than 48), and in the
+optimizer (106 µs rather than 53). Fetching the result in Python adds about
+23 µs more. Executing the query is slightly faster. DuckDB alone shows the same:
+``SELECT 1`` takes 55 µs rather than 35, and a point lookup on a 500 000-row
+table 136 µs rather than 77.
+
+So a loop that issues one statement per call, like the last two above, is
+slower under DuckDB 2. Work done in a few statements is not: strict-mode ingest
+of GENCODE takes 81 s under DuckDB 2.0.1 and 142 s under 1.5.5, and a 20 000-id
+``parents_batched`` 56 ms and 67 ms. The remedy is the one above: batch.
+
+----
+
 .. _performance--reproducing-this:
 
 Reproducing this
