@@ -820,3 +820,45 @@ def test_dropping_redundant_segment_attributes_keeps_the_tables_indexes(tmp_path
     assert con.execute(
         "SELECT index_name FROM duckdb_indexes() WHERE table_name = 'attributes'"
     ).fetchall() == [("attributes_fid",)]
+
+
+@pytest.mark.parametrize("recognised", [True, False], ids=["copy", "delete"])
+def test_an_attributes_definition_it_cannot_rewrite_falls_back_to_the_delete(
+    tmp_path, monkeypatch, recognised
+):
+    """The copy recreates `attributes` by rewriting its catalog definition. A
+    definition it does not recognize is left alone and the rows go by DELETE,
+    which is correct whenever memory suffices. Either way the same rows stay,
+    in their order; only the copy makes a new table."""
+    import duckdb
+    from gffbase import ingest, schema
+
+    con = duckdb.connect(str(tmp_path / "d.duckdb"))
+    con.execute(schema.DDL)
+    con.execute(
+        """
+        INSERT INTO attributes (feature_id, key, value, idx, seg_idx, ord)
+        SELECT 'f' || (i // 30), 'k', 'v' || i, 0, ((i // 10) % 3)::INTEGER, 0
+        FROM range(3000) r(i)
+        """
+    )
+    con.execute(
+        """
+        CREATE TEMP TABLE __mp_rows AS
+        SELECT 'f' || f AS logical_id, s::BIGINT AS seg_idx, s = 1 AS same_as_seg0
+        FROM range(100) a(f), range(3) b(s)
+        """
+    )
+    rows = "SELECT feature_id, value FROM attributes ORDER BY rowid"
+    kept = [r for r in con.execute(rows).fetchall() if (int(r[1][1:]) // 10) % 3 != 1]
+    oid = "SELECT table_oid FROM duckdb_tables() WHERE table_name = 'attributes'"
+    before_oid, before_sql = con.execute(oid).fetchone(), con.execute(_ATTRIBUTES_SQL).fetchall()
+    if not recognised:
+        monkeypatch.setattr(ingest, "_ATTRIBUTES_DEFINITION", re.compile(r"(?!)"))
+
+    ingest._drop_redundant_attribute_rows(con)
+
+    assert len(kept) == 2000
+    assert con.execute(rows).fetchall() == kept
+    assert con.execute(_ATTRIBUTES_SQL).fetchall() == before_sql
+    assert (con.execute(oid).fetchone() != before_oid) is recognised
