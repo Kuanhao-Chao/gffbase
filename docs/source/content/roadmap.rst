@@ -20,12 +20,23 @@ Priority 1: speed, memory and trust
 - **Scattered point lookups.** A ``children()`` or ``db[id]`` call on an id
   that no open iterator holds is one DuckDB statement -- 0.5-1.5 ms, against
   SQLite's few hundredths. Loops over iterators are prefetched and close to
-  gffutils; these calls are not. Acceptance: a measured per-call improvement
-  in ``benchmarks/08_loops.py`` with every answer digest unchanged.
+  gffutils; these calls are not, and under DuckDB 2 each takes about 40%
+  longer (see :ref:`performance--duckdb-2-per-statement-cost`).
+  Acceptance: a measured per-call improvement in ``benchmarks/08_loops.py``
+  with every answer digest unchanged.
 
 - **Peak memory under 2 GB on every whole-genome corpus.** GENCODE peaks at
   2.6-2.8 GiB, in the index stage. Acceptance: peak RSS in the benchmark
   harness, with no out-of-memory retry path left untested.
+
+- **A rollback that cannot run out of memory.** Ingest retries a step that
+  runs out of memory by rolling it back and raising DuckDB's limit. The
+  rollback runs at the limit that just ran out, since DuckDB takes no other
+  statement in a failed transaction; when the rollback runs out too, DuckDB
+  invalidates the database and ingest stops with an error rather than
+  retrying. Raising the global limit from a second connection first would give
+  the rollback all the memory there is. Acceptance: a test whose rollback needs
+  more than the step's limit, and the step is retried.
 
 - **A reproducible spatial benchmark.** ``06_mega.py`` samples its regions from
   a per-seqid span list whose order DuckDB does not fix, so the seeded sample
