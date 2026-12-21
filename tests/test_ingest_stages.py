@@ -296,6 +296,46 @@ def test_a_fatal_error_unrelated_to_memory_is_left_alone(tmp_path):
         budget.run(step)
 
 
+@pytest.mark.parametrize("later", ["run", "stage", "checkpoint"])
+def test_a_fatal_error_after_a_recovered_shortage_is_left_alone(tmp_path, later):
+    """Running out in one step and recovering says nothing about a fatal error
+    in a later one. A step that ran out and succeeded at twice the limit left
+    its error behind, and the next FatalException -- here a full disk while
+    checkpointing -- was reported as running out of memory, with advice about
+    `memory_limit` and the old error as its cause."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    disk_full = duckdb.FatalException(
+        "FATAL Error: Failed to create checkpoint because of error: "
+        "Could not write file: No space left on device"
+    )
+    con = _FakeConnection(_settings(tmp_path), {("CHECKPOINT", 1): disk_full})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+        return "done"
+
+    assert budget.stage(short_once, {}) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+
+    def fails():
+        raise disk_full
+
+    with pytest.raises(duckdb.FatalException, match="No space left on device") as info:
+        if later == "run":
+            budget.run(fails)
+        elif later == "stage":
+            budget.stage(fails, {})
+        else:
+            budget.checkpoint()
+    assert info.value is disk_full
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

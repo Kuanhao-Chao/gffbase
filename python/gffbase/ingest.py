@@ -2253,6 +2253,10 @@ class _MemoryBudget:
         # out -- every statement fails, and these are what the error has to say.
         self.temp_directory = str(scalar_or(con, "SELECT current_setting('temp_directory')", ""))
         self.temp_cap = str(scalar_or(con, "SELECT current_setting('max_temp_directory_size')", ""))
+        # The shortage the current step ran into, if it did. A FatalException
+        # later in the same step -- the rollback or the BEGIN before its retry
+        # -- is that shortage's doing; one in a later step is not, so every
+        # step starts without one.
         self._ran_out: BaseException | None = None
         self.active = dbfn != ":memory:" and not chosen and self.limit < self.ceiling
         if self.active:
@@ -2343,6 +2347,7 @@ class _MemoryBudget:
     def run(self, fn, *args):
         """`fn(*args)`, retried with more memory if it runs out. Only for
         steps that leave nothing behind when they fail."""
+        self._ran_out = None
         while True:
             try:
                 return fn(*args)
@@ -2359,6 +2364,7 @@ class _MemoryBudget:
         is rolled back, with `state` restored, before the retry."""
         if not self.active:
             return fn()
+        self._ran_out = None
         while True:
             snapshot = dict(state)
             try:
@@ -2394,6 +2400,7 @@ class _MemoryBudget:
         start from a flushed database, and no checkpoint ever runs short."""
         if not self.active:
             return
+        self._ran_out = None
         self._set(self.ceiling)
         try:
             self.con.execute("CHECKPOINT")
