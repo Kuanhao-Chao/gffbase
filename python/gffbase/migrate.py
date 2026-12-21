@@ -437,9 +437,15 @@ def _repoint_relations(con) -> bool:
     rebuilt = bool(stale_edges or stale_closure)
     if rebuilt:
         # Rebuilt, not patched: fusing two nodes can create paths that neither
-        # had -- a parent of one now reaches the children of the other.
+        # had -- a parent of one now reaches the children of the other. Never
+        # shallower than it was: without `meta.max_depth`, which every gffbase
+        # release writes but a database built elsewhere may lack, the depth
+        # would fall back to ingest's default and lose the rows below it.
+        depth = max(
+            _closure_depth(con), int(scalar(con, "SELECT COALESCE(MAX(depth), 0) FROM closure"))
+        )
         con.execute("DELETE FROM closure")
-        build_closure(con, _closure_depth(con))
+        build_closure(con, depth)
         con.execute(
             "INSERT OR REPLACE INTO meta(key, value) SELECT 'closure_max_depth', "
             "CAST(COALESCE(MAX(depth), 0) AS VARCHAR) FROM closure"

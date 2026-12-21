@@ -397,6 +397,42 @@ def test_coalescing_repoints_relations_at_rows_a_conflict_split_renamed(tmp_path
     assert not report.violations, [str(v) for v in report.violations]
 
 
+def test_coalescing_keeps_a_closure_deeper_than_the_default(tmp_path):
+    """A database whose `meta` has no `max_depth` -- none written by a gffbase
+    release, but one built elsewhere or edited -- had its closure rebuilt to
+    ingest's default of 8 when coalescing changed it, so relations it held
+    deeper than that vanished from `closure`, and from `relations_compat` and
+    `export_sqlite()` with it. The rebuild keeps at least the depth it found."""
+    src = tmp_path / "deep.gff3"
+    lines = ["##gff-version 3"]
+    for i in range(10):
+        parent = f";Parent=n{i - 1}" if i else ""
+        lines.append(f"chr1\trs\tregion\t1\t1000\t.\t+\t.\tID=n{i}{parent}")
+    lines += [
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=x;Parent=n9",
+        "chr1\trs\tCDS\t300\t400\t.\t+\t0\tID=x;Parent=n9",
+    ]
+    src.write_text("\n".join(lines) + "\n")
+    path = tmp_path / "deep.duckdb"
+    from gffbase._options import IngestOptions
+    from gffbase.ingest import from_file
+
+    con, _ = from_file(
+        str(src), str(path), options=IngestOptions(merge_strategy="create_unique"), max_depth=12
+    )
+    con.execute("DELETE FROM meta WHERE key = 'max_depth'")
+    assert con.execute("SELECT MAX(depth) FROM closure").fetchall() == [(10,)]
+    con.close()
+
+    db = FeatureDB(str(path))
+    assert coalesce_multipart(db) == 1
+    closure = set(db.conn.execute("SELECT ancestor, descendant, depth FROM closure").fetchall())
+    assert {("n0", "x", 10), ("n0", "n9", 9), ("n1", "x", 9)} <= closure
+    assert not [row for row in closure if "x_1" in row[:2]]
+    report = validate_db(db, level="full")
+    assert not report.violations, [str(v) for v in report.violations]
+
+
 def test_coalescing_makes_the_multipart_feature_readable_as_one(v1_db):
     migrate_v1_to_v2(v1_db)
     db = FeatureDB(str(v1_db))
