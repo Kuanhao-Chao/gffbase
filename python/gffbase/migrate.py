@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from gffbase._dbutil import connect, in_transaction, scalar, scalar_or
+from gffbase._dbutil import CATALOG_SCOPE, connect, in_transaction, scalar, scalar_or
 from gffbase.exceptions import SchemaVersionError
 from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW, build_closure
 
@@ -132,7 +132,8 @@ def _read_version(con: duckdb.DuckDBPyConnection) -> str | None:
 
 def _existing_columns(con: duckdb.DuckDBPyConnection, table: str) -> set[str]:
     rows = con.execute(
-        "SELECT column_name FROM duckdb_columns() WHERE table_name = ?", [table]
+        f"SELECT column_name FROM duckdb_columns() WHERE table_name = ? AND {CATALOG_SCOPE}",
+        [table],
     ).fetchall()
     return {r[0] for r in rows}
 

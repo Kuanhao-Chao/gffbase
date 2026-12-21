@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 
 from duckdb import Error as DuckDBError
 
-from gffbase._dbutil import fetch_one, scalar, scalar_or
+from gffbase._dbutil import CATALOG_SCOPE, fetch_one, scalar, scalar_or
 
 _log = logging.getLogger("gffbase.validate")
 
@@ -801,14 +801,21 @@ def _inv12_attributes_reparse(con, sample: int | None):
 
 
 def _has_table(con, name: str) -> bool:
-    return bool(scalar(con, "SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ?", [name]))
+    return bool(
+        scalar(
+            con,
+            f"SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = ? AND {CATALOG_SCOPE}",
+            [name],
+        )
+    )
 
 
 def _has_column(con, table: str, column: str) -> bool:
     return bool(
         scalar(
             con,
-            "SELECT COUNT(*) FROM duckdb_columns() WHERE table_name = ? AND column_name = ?",
+            "SELECT COUNT(*) FROM duckdb_columns() "
+            f"WHERE table_name = ? AND column_name = ? AND {CATALOG_SCOPE}",
             [table, column],
         )
     )

@@ -40,6 +40,7 @@ import pyarrow as pa
 
 from gffbase import parser as _parser
 from gffbase._dbutil import (
+    CATALOG_SCOPE,
     STORAGE_SETTING,
     apply_settings,
     default_threads,
@@ -1005,9 +1006,11 @@ def _drop_redundant_attribute_rows(con) -> None:
     are rebuilt on it: a database migrated from before 0.3.0 has
     `attributes_fid`. Rows keep their order, which readers break ties on.
     """
+    # This database's table, not another's of the same name: a caller's
+    # connection may have a second gffbase database attached.
     definition = scalar_or(
         con,
-        "SELECT sql FROM duckdb_tables() WHERE table_name = 'attributes' AND NOT temporary",
+        f"SELECT sql FROM duckdb_tables() WHERE table_name = 'attributes' AND {CATALOG_SCOPE}",
         None,
     )
     if definition is None or not _ATTRIBUTES_DEFINITION.match(definition):
@@ -1017,7 +1020,8 @@ def _drop_redundant_attribute_rows(con) -> None:
     indexes = [
         row[0]
         for row in con.execute(
-            "SELECT sql FROM duckdb_indexes() WHERE table_name = 'attributes' AND sql IS NOT NULL"
+            "SELECT sql FROM duckdb_indexes() "
+            f"WHERE table_name = 'attributes' AND sql IS NOT NULL AND {CATALOG_SCOPE}"
         ).fetchall()
     ]
     con.execute("DROP TABLE IF EXISTS __attributes_kept")

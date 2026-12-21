@@ -272,6 +272,14 @@ def register(
         ) from exc
 
 
+#: Confines a query on DuckDB's catalog functions -- `duckdb_tables()`,
+#: `duckdb_indexes()`, `duckdb_columns()` -- to the database and schema an
+#: unqualified table name resolves to. A connection a caller hands gffbase may
+#: have other databases attached, a second gffbase database among them, and a
+#: lookup by table name alone answers for every one of them at once.
+CATALOG_SCOPE = "database_name = current_database() AND schema_name = current_schema()"
+
+
 #: The storage format of a database file gffbase creates under DuckDB 2: the
 #: newest one DuckDB 1.4.1, the oldest DuckDB gffbase supports, can read. Left
 #: to itself DuckDB 2 writes its own format, which no 1.x release opens; under

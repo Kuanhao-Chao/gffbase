@@ -43,6 +43,7 @@ from typing import Any, NamedTuple, Union
 import duckdb
 
 from gffbase._dbutil import (
+    CATALOG_SCOPE,
     apply_settings,
     connect,
     default_threads,
@@ -699,7 +700,8 @@ class FeatureDB:
         try:
             rows = self.conn.execute(
                 "SELECT table_name FROM information_schema.tables "
-                "WHERE table_name IN ('features', 'meta')"
+                "WHERE table_name IN ('features', 'meta') "
+                "AND table_catalog = current_database() AND table_schema = current_schema()"
             ).fetchall()
         except duckdb.Error:
             return False
@@ -777,7 +779,8 @@ class FeatureDB:
         try:
             rows = self.conn.execute(
                 "SELECT index_name FROM duckdb_indexes() "
-                "WHERE table_name = 'features' AND index_name = 'features_rtree'"
+                "WHERE table_name = 'features' AND index_name = 'features_rtree' "
+                f"AND {CATALOG_SCOPE}"
             ).fetchall()
             return bool(rows)
         except duckdb.Error:

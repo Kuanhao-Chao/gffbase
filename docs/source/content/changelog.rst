@@ -103,6 +103,17 @@ Fixed
   raised it to. The limit is now set back explicitly, and strict mode's
   validation, which used to run under the budget, now runs after it too.
 
+- **A connection with another database attached.** ``FeatureDB``,
+  ``migrate_v1_to_v2`` and ``validate_db`` accept a connection you opened, and
+  DuckDB's catalog covers every database attached to it. GFFBase looked tables,
+  columns and indexes up by name alone, so another database could answer for
+  yours: an empty database opened beside a GFFBase one failed with a
+  ``CatalogException`` instead of saying it is not a GFFBase database,
+  ``validate`` reported a ``bbox_matches`` violation on a database built
+  without an R-tree, migrating a v1 database failed partway, and ``region()``
+  could take the R-tree path on a database that had lost its index. Each
+  lookup now reads only the database the connection is using.
+
 - **Coalescing could record a fused run under an id it had just deleted.** A
   run keeps the id of its first line. In a v1 database where a literal ``x_1``
   comes before ``x``, which coalescing reads as one feature renamed, that id is
