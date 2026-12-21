@@ -2468,9 +2468,10 @@ class _MemoryBudget:
     limit doubled, up to DuckDB's own default: the primary key over FlyBase's
     31.8 M ids needs about 2 GB, so a fixed limit small enough for GENCODE
     would fail there. Only steps that leave nothing behind when they fail go
-    through `run`. Inactive for an in-memory database -- its tables cannot be
-    evicted, so a limit below their size can only fail -- and when `pragmas`
-    sets `memory_limit`: the caller has decided. `release` hands the
+    through `run`. Inactive for an in-memory database -- a limit below its
+    size would only push its own tables out to temporary files, which DuckDB
+    does for in-memory tables as for any other -- and when `pragmas` sets
+    `memory_limit`: the caller has decided. `release` hands the
     connection back with DuckDB's own limit, for the queries that follow.
     """
 

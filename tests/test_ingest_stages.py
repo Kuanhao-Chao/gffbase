@@ -356,6 +356,140 @@ def test_a_fatal_error_after_a_recovered_shortage_is_left_alone(tmp_path, later)
     assert info.value is disk_full
 
 
+def test_running_out_with_spilling_off_says_so(tmp_path):
+    """With `temp_directory` empty DuckDB cannot spill at all, and the error
+    has to say that -- not name a directory and a disk that do not exist."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    settings = {**_settings(tmp_path), "temp_directory": ""}
+    budget = _MemoryBudget(_FakeConnection(settings, {}), str(tmp_path / "b.duckdb"), None)
+    budget.limit = budget.ceiling
+
+    def step():
+        raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+
+    with pytest.raises(duckdb.OutOfMemoryException) as info:
+        budget.run(step)
+    message = str(info.value)
+    assert "Spilling to disk is off (temp_directory is empty)" in message
+    assert "spills to" not in message
+    assert "pragmas={'temp_directory'" in message and "pragmas={'memory_limit'" in message
+
+
+def test_without_a_budget_running_out_is_duckdbs_own_error(tmp_path):
+    """An in-memory database, or a caller's own `memory_limit`, leaves the
+    budget inactive: a step that runs out is not retried, and the caller gets
+    DuckDB's exception itself, since there is no gffbase limit to explain."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    budget = _MemoryBudget(_FakeConnection(_settings(tmp_path), {}), ":memory:", None)
+    assert not budget.active
+    first = duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+    calls = []
+
+    def step():
+        calls.append(1)
+        raise first
+
+    with pytest.raises(duckdb.OutOfMemoryException) as info:
+        budget.run(step)
+    assert info.value is first
+    assert calls == [1]
+
+
+def test_a_commit_that_runs_out_is_retried_and_any_other_is_not(tmp_path):
+    """DuckDB reports running out while committing as a TransactionException
+    that says so; the budget treats it as running out. Any other
+    TransactionException -- a write conflict, say -- is no reason to retry."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    budget = _MemoryBudget(
+        _FakeConnection(_settings(tmp_path), {}), str(tmp_path / "b.duckdb"), None
+    )
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.TransactionException(
+                "TransactionContext Error: Failed to commit: Out of Memory Error: could not allocate"
+            )
+        return "done"
+
+    assert budget.run(short_once) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+
+    conflict = duckdb.TransactionException("TransactionContext Error: Conflict on update!")
+
+    def conflicting():
+        raise conflict
+
+    with pytest.raises(duckdb.TransactionException) as info:
+        budget.run(conflicting)
+    assert info.value is conflict
+
+
+def test_a_stage_that_fails_for_another_reason_is_rolled_back_and_raised(tmp_path):
+    """A stage runs in a transaction. When it fails for a reason other than
+    memory, the transaction is rolled back -- leaving nothing half-done for
+    the caller's own error handling -- and the error is the stage's own."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    conflict = duckdb.TransactionException("TransactionContext Error: Conflict on update!")
+    state = {"rows": 1}
+
+    def step():
+        state["rows"] = 2
+        raise conflict
+
+    with pytest.raises(duckdb.TransactionException) as info:
+        budget.stage(step, state)
+    assert info.value is conflict
+    assert con.seen.get("ROLLBACK") == 1
+    assert con.seen.get("COMMIT") is None
+
+
+def test_a_fatal_error_inside_a_stage_after_running_out_is_reported_as_running_out(tmp_path):
+    """The step itself, or the SET that raises the limit for its retry, can be
+    what meets an invalidated database. Either way the error has to name the
+    shortage that caused it."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path), {("SET memory_limit", 2): duckdb.FatalException(INVALIDATED)}
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    first = duckdb.OutOfMemoryException("Out of Memory Error: failed to offload data block")
+
+    def step():
+        raise first
+
+    with pytest.raises(duckdb.OutOfMemoryException, match="invalidated the database") as info:
+        budget.run(step)
+    assert info.value.__cause__ is first
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    calls = []
+
+    def short_then_fatal():
+        calls.append(1)
+        if len(calls) == 1:
+            raise first
+        raise duckdb.FatalException(INVALIDATED)
+
+    with pytest.raises(duckdb.OutOfMemoryException, match="invalidated the database") as info:
+        budget.stage(short_then_fatal, {})
+    assert info.value.__cause__ is first
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
