@@ -103,6 +103,12 @@ Fixed
   raised it to. The limit is now set back explicitly, and strict mode's
   validation, which used to run under the budget, now runs after it too.
 
+- **Coalescing could record a fused run under an id it had just deleted.** A
+  run keeps the id of its first line. In a v1 database where a literal ``x_1``
+  comes before ``x``, which coalescing reads as one feature renamed, that id is
+  ``x_1``, but ``id_conflicts`` recorded ``x``, and ``gffbase validate``
+  reported it (INV-13). It now records the id the fused feature has.
+
 .. _changelog--unreleased-testing-and-ci:
 
 Testing and CI

@@ -509,6 +509,32 @@ def test_coalescing_does_strip_the_suffix_when_the_base_id_is_present(tmp_path):
     assert [f.id for f in db.all_features()] == ["x"]
 
 
+def test_coalescing_files_later_segments_under_the_feature_that_survives(tmp_path):
+    """Rule 2 also reads a literal `x_1` that PRECEDES an `x` as a rename, so
+    the run's first line -- the row fusion keeps -- is `x_1`, not its `raw_id`.
+    `x`'s attribute rows were filed under `x`, the id fusion deletes, and were
+    left naming no feature: `x_1` lost its second segment's column 9."""
+    src = tmp_path / "s.gff3"
+    rows = [
+        ("chr1", "rs", "mRNA", "1", "1000", ".", "+", ".", "ID=t"),
+        ("chr1", "rs", "CDS", "100", "200", ".", "+", "0", "ID=x_1;Parent=t;note=first"),
+        ("chr1", "rs", "CDS", "800", "900", ".", "+", "2", "ID=x;Parent=t;note=second"),
+    ]
+    src.write_text("##gff-version 3\n" + "".join("\t".join(r) + "\n" for r in rows))
+    path = tmp_path / "db.duckdb"
+    create_db(str(src), str(path)).conn.close()
+    db = FeatureDB(str(path))
+    assert coalesce_multipart(db) == 1
+    assert [f.id for f in db.features_of_type("CDS")] == ["x_1"]
+    orphans = db.conn.execute(
+        "SELECT feature_id, seg_idx, key FROM attributes "
+        "WHERE feature_id NOT IN (SELECT id FROM features)"
+    ).fetchall()
+    assert orphans == []
+    assert [s.attributes["note"] for s in db["x_1"].segments] == [["first"], ["second"]]
+    assert not validate_db(db, level="full").violations
+
+
 def test_coalescing_respects_the_multipart_predicate(tmp_path):
     """It reuses the ingest resolve pass, so a run whose rows disagree on a
     constrained column is reported rather than fused."""

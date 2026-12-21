@@ -830,20 +830,27 @@ def _file_attributes_by_segment(con, raw_ids: list[str]) -> None:
 
     After a split, a line's position in its group -- its `seg_idx` -- is no
     longer its occurrence in the file, so the rows filed by line are moved to
-    `(raw_id, seg_idx)` here; segment 0's already are, under its bare id. Every
-    run then reaches `_fuse_multipart` filed the same way.
+    `(logical id, seg_idx)` here; segment 0's already are. Every run then
+    reaches `_fuse_multipart` filed the same way.
+
+    The logical id is the id of the group's first line, the row fusion keeps --
+    NOT its `raw_id`. Ingest makes the two equal, but a coalesced v1 database
+    need not: rule 2 of `_reconstruct_raw_ids` gives a literal `x_1` that
+    precedes `x` the `raw_id` `x`, so `x_1` survives, and rows filed under `x`
+    would be left naming a feature fusion deletes.
     """
     staged = _staged_raw_ids(con, raw_ids)
     try:
         con.execute(
             f"""
-            UPDATE attributes SET feature_id = m.raw_id, seg_idx = m.seg_idx
+            UPDATE attributes SET feature_id = m.logical_id, seg_idx = m.seg_idx
             FROM (
-                SELECT id, raw_id,
-                       ROW_NUMBER() OVER (PARTITION BY raw_id ORDER BY file_order, id) - 1
-                           AS seg_idx
+                SELECT id,
+                       FIRST_VALUE(id) OVER w   AS logical_id,
+                       ROW_NUMBER() OVER w - 1  AS seg_idx
                 FROM features
                 WHERE raw_id IN (SELECT raw_id FROM {staged})
+                WINDOW w AS (PARTITION BY raw_id ORDER BY file_order, id)
             ) m
             WHERE attributes.feature_id = m.id AND m.seg_idx > 0
             """
@@ -889,8 +896,9 @@ def _fuse_multipart(con, raw_ids: list[str], has_spatial: bool) -> int:
 
     Attribute rows stay where they are: they arrive filed under
     `(logical id, seg_idx)` already (see `_ArrowBatchBuilder.append` and
-    `_file_attributes_by_segment`), and the logical id is the bare `raw_id`
-    that segment 0 carries. Only rows repeating segment 0's are dropped.
+    `_file_attributes_by_segment`), and the logical id is the id segment 0
+    carries -- the bare `raw_id` after ingest. Only rows repeating segment 0's
+    are dropped.
     """
     staged = _staged_raw_ids(con, raw_ids)
     try:
@@ -1136,7 +1144,22 @@ def resolve_multipart(
     if attributes_filed_by_line and fuse:
         _file_attributes_by_segment(con, fuse)
     n_fused = _fuse_multipart(con, fuse, has_spatial) if fuse else 0
-    conflict_rows.extend((raw_id, raw_id, "multipart", None, None) for raw_id in fuse)
+    # A fused run resolves to the row fusion kept: its `raw_id` after ingest,
+    # but not always in a coalesced v1 database (see
+    # `_file_attributes_by_segment`). Recording the `raw_id` there named a
+    # feature fusion had just deleted.
+    kept = (
+        dict(
+            con.execute(
+                "SELECT raw_id, id FROM features WHERE n_segments > 1 AND id <> raw_id"
+            ).fetchall()
+        )
+        if fuse
+        else {}
+    )
+    conflict_rows.extend(
+        (raw_id, kept.get(raw_id, raw_id), "multipart", None, None) for raw_id in fuse
+    )
     _record_id_conflicts(con, conflict_rows)
 
     # A surrogate id is an internal artifact of loading duplicates under a
