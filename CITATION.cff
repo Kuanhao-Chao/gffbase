@@ -13,8 +13,8 @@ authors:
 repository-code: https://github.com/Kuanhao-Chao/gffbase
 url: https://khchao.com/gffbase/
 license: Apache-2.0
-version: 0.3.0
-date-released: 2026-09-27
+version: 0.3.1
+date-released: 2026-12-21
 keywords:
   - bioinformatics
   - genomics

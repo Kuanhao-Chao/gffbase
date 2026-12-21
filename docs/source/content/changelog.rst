@@ -8,10 +8,10 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
-.. _changelog--unreleased:
+.. _changelog--031:
 
-`Unreleased <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...HEAD>`__
-------------------------------------------------------------------------------
+`0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-21
+----------------------------------------------------------------------------------------
 
 DuckDB 2 support. On Python 3.11 and later, ``pip install gffbase`` resolves
 DuckDB 2, under which batched Arrow and polars output, ``merge_all``,
@@ -21,7 +21,7 @@ coalescing in ``gffbase migrate``, the ``gffbase validate`` report and ingest's
 out-of-memory errors, and the CLI's read commands now open the database
 read-only.
 
-.. _changelog--unreleased-fixed:
+.. _changelog--031-fixed:
 
 Fixed
 ~~~~~
@@ -61,7 +61,7 @@ Fixed
   ``duckdb.OutOfMemoryException`` naming the memory limit, the temp directory
   and the free space on its disk, and the ``pragmas`` that change each.
 
-.. _changelog--unreleased-changed:
+.. _changelog--031-changed:
 
 Changed
 ~~~~~~~
@@ -82,7 +82,7 @@ Changed
   ``IOException`` about the file's version number. A database built under
   DuckDB 1.x stays readable by 1.x after DuckDB 2 writes to it.
 
-.. _changelog--unreleased-testing-and-ci:
+.. _changelog--031-testing-and-ci:
 
 Testing and CI
 ~~~~~~~~~~~~~~
@@ -108,7 +108,7 @@ Testing and CI
   syntax mypy rejects while targeting Python 3.10, and Clippy on current
   stable Rust is clean.
 
-.. _changelog--unreleased-documentation:
+.. _changelog--031-documentation:
 
 Documentation
 ~~~~~~~~~~~~~

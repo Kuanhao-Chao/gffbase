@@ -32,11 +32,13 @@ Universal `abi3` wheels: one binary per platform covers CPython 3.10 through
 3.14, and no Rust toolchain is needed. Source and development builds are in the
 [installation guide](https://khchao.com/gffbase/content/installation.html).
 
-> **0.3.0 is the current release** — ingest 2.4–2.9× faster, in under a third
-> of the memory on whole-genome files; loops over a live stream prefetched; and
-> noisy files read as they were meant. Coming from 0.2.0, upgrade: 0.2.1 fixed
-> defects that silently lost data. Coming from 0.1.0, 0.2 and later fix two SQL
-> injection vulnerabilities ([advisory](https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg))
+> **0.3.1 is the current release**, for DuckDB 2: on Python 3.11 and later,
+> `pip install gffbase` resolves DuckDB 2, and parts of 0.3.0 fail under it.
+> Upgrade, or pin `duckdb<2` to stay on 0.3.0. 0.3.0 made ingest 2.4 to 2.9×
+> faster, in under a third of the memory on whole-genome files. Coming from
+> 0.2.0, upgrade: 0.2.1 fixed defects that silently lost data. Coming from
+> 0.1.0, 0.2 and later fix two SQL injection vulnerabilities
+> ([advisory](https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg))
 > and have breaking changes. All are in the
 > [changelog](https://github.com/Kuanhao-Chao/gffbase/blob/main/CHANGELOG.md).
 
@@ -199,7 +201,7 @@ If GFFBase contributes to your research, please cite it:
   title   = {{GFFBase}: Rust-accelerated GFF3/GTF parser with a
              DuckDB-backed storage engine and zero-copy PyArrow interface},
   year    = 2026,
-  version = {0.3.0},
+  version = {0.3.1},
   url     = {https://github.com/Kuanhao-Chao/gffbase},
 }
 ```
