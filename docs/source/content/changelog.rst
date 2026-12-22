@@ -194,11 +194,20 @@ Fixed
   ``delete()`` and ``_insert()`` now refuse such a database up front, as ``update()``
   does, and say how to upgrade it.
 
+- **Editing a feature through** ``add_relation()`` **could lose data.** A feature that ``parent_func`` or
+  ``child_func`` returns is written back, and three cases went wrong. On a multipart feature, the attributes
+  of every segment but the first were deleted from the search tables and the edit reached none of the
+  segments; it is now made on each, and what a segment has of its own stays. A feature moved to another
+  sequence was not found there by ``region()``. And a callback that changed the ID left attribute rows without a
+  feature; that is now a ``FeatureNotFoundError``. After any of the three, a strict database refused
+  every later ``update()``.
+
 - ``coalesce_multipart()`` **failed on a plain connection to a database with an
   R-tree.** It takes a connection as well as a ``FeatureDB``, but DuckDB will not
   modify a table whose index type it does not know, so it stopped with
   "unknown index type 'RTREE'". It now loads the spatial extension first, as
   ``FeatureDB`` does when it opens such a file.
+  On a v1 database it now says to upgrade first, where it failed on a missing column.
 
 - **A** ``transform`` **that returned something other than a feature failed with an**
   ``AttributeError`` **naming an internal field.** A gffutils transform that builds

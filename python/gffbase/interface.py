@@ -2808,6 +2808,13 @@ class FeatureDB:
         A string id is resolved to a `Feature` first, so callbacks fire whether
         the caller passed objects or ids -- they used to be skipped silently
         for ids.
+
+        A feature with several segments shows the attributes of its first. An
+        attribute the callback sets or removes is set or removed on every
+        segment, and the others stay as each segment has them. Its `start`,
+        `end`, `score` and `frame` differ between segments, so changing one of
+        them raises `ValueError`. Returning a feature the database does not
+        have raises `FeatureNotFoundError`. Either way nothing is stored.
         """
         return self.add_relations(
             [(parent, child)], level=level, parent_func=parent_func, child_func=child_func
@@ -2884,8 +2891,29 @@ class FeatureDB:
         cannot go stale behind the B-tree (INV-8).
         """
         fid = _require_feature_id(feature)
-        blob = feature._format_attributes().encode("utf-8")
+        extra = ", n_segments" if self._n_multipart else ""
+        stored = fetch_one(
+            self.conn, f"SELECT {_SELECT_FEATURE}{extra} FROM features WHERE id = ?", [fid]
+        )
+        if stored is None:
+            # The UPDATE below would match nothing, and the INSERT after it
+            # would leave attribute rows that belong to no feature.
+            raise FeatureNotFoundError(fid)
         self._ensure_write_indexes()
+        if extra and stored[-1] > 1:
+            blob = self._write_back_segments(feature, stored[:-1])
+        else:
+            blob = feature._format_attributes().encode("utf-8")
+            self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
+            rows = [
+                [fid, key, value, idx]
+                for key, values in feature.attributes.items()
+                for idx, value in enumerate(values)
+            ]
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO attributes(feature_id, key, value, idx) VALUES (?, ?, ?, ?)", rows
+                )
         self.conn.execute(
             'UPDATE features SET seqid = ?, source = ?, featuretype = ?, start = ?, "end" = ?, '
             "score = ?, strand = ?, frame = ?, attributes_blob = ? WHERE id = ?",
@@ -2902,22 +2930,83 @@ class FeatureDB:
                 fid,
             ],
         )
-        self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
-        rows = [
-            [fid, key, value, idx]
-            for key, values in feature.attributes.items()
-            for idx, value in enumerate(values)
-        ]
-        if rows:
-            self.conn.executemany(
-                "INSERT INTO attributes(feature_id, key, value, idx) VALUES (?, ?, ?, ?)", rows
-            )
+        if feature.seqid != stored[1]:
+            self._move_to_sequence(fid, feature.seqid)
         if self._rtree_built:
             self.conn.execute(
                 'UPDATE features SET bbox = CASE WHEN start IS NULL OR "end" IS NULL THEN NULL '
                 'ELSE ST_MakeEnvelope(start, seqid_y, "end", seqid_y + 1) END WHERE id = ?',
                 [fid],
             )
+
+    def _write_back_segments(self, feature: Feature, row) -> bytes:
+        """Carry the edits to a multipart feature over to its segments, and
+        return the column 9 to store on the feature: segment 0's.
+
+        `feature.attributes` are segment 0's, so storing them as they are would
+        lose what the other segments have of their own. The edit is what
+        differs from the stored `row`, and that is applied to each segment.
+        """
+        fid = feature.id
+        parts = self.conn.execute(
+            'SELECT feature_id, seg_idx, start, "end", score, frame, '
+            "attributes_blob, extra_blob, file_order "
+            "FROM segments WHERE feature_id = ? ORDER BY seg_idx",
+            [fid],
+        ).fetchall()
+        stored = self._build_feature(row, parts)
+        for column in ("start", "end", "score", "frame"):
+            if getattr(feature, column) != getattr(stored, column):
+                raise ValueError(
+                    f"add_relation() cannot change the {column} of {fid!r}, which has "
+                    f"{len(parts)} segments, each with its own."
+                )
+        old, new = dict(stored.attributes), dict(feature.attributes)
+        changed = {key: values for key, values in new.items() if old.get(key) != values}
+        removed = [key for key in old if key not in new]
+        if not changed and not removed:
+            return bytes(row[9])
+
+        blobs = []
+        for segment in stored.segments:
+            for key in removed:
+                segment.attributes.pop(key, None)
+            for key, values in changed.items():
+                segment.attributes[key] = list(values)
+            blobs.append(segment._format_attributes().encode("utf-8"))
+        self.conn.executemany(
+            "UPDATE segments SET attributes_blob = ?, attrs_same_as_seg0 = ? "
+            "WHERE feature_id = ? AND seg_idx = ?",
+            [[blob, blob == blobs[0], fid, i] for i, blob in enumerate(blobs)],
+        )
+        self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
+        rows = [
+            [fid, key, value, idx, i]
+            for i, segment in enumerate(stored.segments)
+            if i == 0 or blobs[i] != blobs[0]
+            for key, values in segment.attributes.items()
+            for idx, value in enumerate(values)
+        ]
+        if rows:
+            self.conn.executemany(
+                "INSERT INTO attributes(feature_id, key, value, idx, seg_idx) "
+                "VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+        return blobs[0]
+
+    def _move_to_sequence(self, fid: str, seqid: str) -> None:
+        """File a feature under the band of `seqid`, giving a sequence the
+        database has not seen the next one, as ingest does."""
+        band = scalar_or(self.conn, "SELECT seqid_y FROM seqid_map WHERE seqid = ?", None, [seqid])
+        if band is None:
+            band = scalar(self.conn, "SELECT COALESCE(MAX(seqid_y), -1) + 1 FROM seqid_map")
+            self.conn.execute("INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", [seqid, band])
+        if self._rtree_built:
+            self._seqid_y_map[seqid] = int(band)
+        self.conn.execute("UPDATE features SET seqid_y = ? WHERE id = ?", [band, fid])
+        if self._n_multipart:
+            self.conn.execute("UPDATE segments SET seqid_y = ? WHERE feature_id = ?", [band, fid])
 
     @staticmethod
     def _coerce_ids(features) -> list[str]:

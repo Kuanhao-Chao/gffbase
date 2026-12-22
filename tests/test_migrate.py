@@ -331,6 +331,35 @@ def test_coalescing_refuses_nothing_and_re_fuses_the_split_cds(v1_db):
     ).fetchall() == [(0, 100, 200, "0"), (1, 800, 900, "2")]
 
 
+@pytest.mark.parametrize("plain", [False, True], ids=["handle", "connection"])
+def test_coalescing_a_v1_database_says_to_upgrade_it_first(v1_db, plain):
+    """It used to fail on DuckDB's `Referenced column "raw_id" not found`."""
+    target = duckdb.connect(str(v1_db)) if plain else FeatureDB(str(v1_db), upgrade="never")
+    con = target if plain else target.conn
+    before = con.execute("SELECT * FROM features ORDER BY id").fetchall()
+    with pytest.raises(SchemaVersionError, match=r"migrate_v1_to_v2\(\) upgrades"):
+        coalesce_multipart(target)
+    assert con.execute("SELECT * FROM features ORDER BY id").fetchall() == before
+
+
+def test_a_relation_callback_writes_back_on_a_v1_database(v1_db):
+    """`add_relation` stores nothing v1 lacks, so it works on one opened as it
+    is, and what it stored survives the upgrade."""
+
+    def move(parent, child):
+        child.seqid = "chr9"
+        child.attributes["Note"] = ["moved"]
+        return child
+
+    with FeatureDB(str(v1_db), upgrade="never") as db:
+        db.add_relation("g1", "e1", child_func=move)
+        assert [f.id for f in db.region("chr9:1-1000")] == ["e1"]
+    with FeatureDB(str(v1_db)) as db:
+        assert [f.id for f in db.region("chr9:1-1000")] == ["e1"]
+        assert db["e1"].attributes["Note"] == ["moved"]
+        assert not db.validate(level="full").violations
+
+
 def test_coalescing_reaches_the_same_state_as_a_native_strict_ingest(v1_db):
     """The strongest claim available for the migration path: a v1 database
     upgraded and coalesced is indistinguishable from one built by today's code

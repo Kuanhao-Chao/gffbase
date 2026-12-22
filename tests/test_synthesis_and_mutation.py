@@ -794,6 +794,112 @@ def test_a_relation_callback_that_returns_a_feature_has_it_written_back(hier_db)
     assert not hier_db.validate().violations
 
 
+SPLIT_CDS = (
+    "##gff-version 3\n"
+    "chr1\ts\tgene\t100\t900\t.\t+\t.\tID=g1\n"
+    "chr1\ts\tmRNA\t100\t900\t.\t+\t.\tID=t1;Parent=g1\n"
+    "chr1\ts\tCDS\t100\t200\t.\t+\t0\tID=c1;Parent=t1;part=one\n"
+    "chr1\ts\tCDS\t800\t900\t.\t+\t2\tID=c1;Parent=t1;part=two\n"
+    "chr2\ts\tgene\t100\t900\t.\t+\t.\tID=g2\n"
+)
+
+
+def test_an_edit_to_a_multipart_feature_reaches_every_segment():
+    """`child_func` sees the feature, whose attributes are its first line's.
+    What it changed is changed on every line; what it left alone stays as each
+    line had it. The other lines' attribute rows used to be deleted, and none
+    of the lines got the edit."""
+
+    def annotate(parent, child):
+        child.attributes["Note"] = ["checked"]
+        del child.attributes["Parent"]
+        return child
+
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    db.add_relation("g1", "c1", child_func=annotate)
+    cds = db["c1"]
+    assert dict(cds.attributes) == {"ID": ["c1"], "part": ["one"], "Note": ["checked"]}
+    assert [dict(s.attributes) for s in cds.segments] == [
+        {"ID": ["c1"], "part": ["one"], "Note": ["checked"]},
+        {"ID": ["c1"], "part": ["two"], "Note": ["checked"]},
+    ]
+    assert [(s.start, s.end, s.frame) for s in cds.segments] == [(100, 200, "0"), (800, 900, "2")]
+    assert not db.validate(level="full").violations
+
+
+def test_an_edit_can_make_the_segments_of_a_feature_alike():
+    def same_part(parent, child):
+        child.attributes["part"] = ["any"]
+        return child
+
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    db.add_relation("g1", "c1", child_func=same_part)
+    assert [s.attributes["part"] for s in db["c1"].segments] == [["any"], ["any"]]
+    assert not db.validate(level="full").violations
+
+
+def test_a_callback_that_edits_no_attribute_leaves_column_9_alone():
+    def rename_source(parent, child):
+        assert child.attributes["part"] == ["one"]  # reading is not editing
+        child.source = "curated"
+        return child
+
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    before = [s.to_line().split("\t")[8] for s in db["c1"].segments]
+    db.add_relation("g1", "c1", child_func=rename_source)
+    assert [s.to_line().split("\t")[8] for s in db["c1"].segments] == before
+    assert {s.source for s in db["c1"].segments} == {"curated"}
+    assert not db.validate(level="full").violations
+
+
+@pytest.mark.parametrize(
+    "column, value", [("start", 50), ("end", 950), ("frame", "1"), ("score", "7")]
+)
+def test_a_callback_cannot_change_what_each_segment_has_of_its_own(column, value):
+    """`start` and `end` span the segments, and `score` and `frame` are the
+    first one's, so there is no saying which line an edit is for."""
+
+    def edit(parent, child):
+        setattr(child, column, value)
+        return child
+
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    with pytest.raises(ValueError, match=f"{column} of 'c1', which has 2 segments"):
+        db.add_relation("g1", "c1", child_func=edit)
+    assert [c.id for c in db.children("g1", level=1)] == ["t1"], "the relation was kept"
+    assert not db.validate(level="full").violations
+
+
+@pytest.mark.parametrize("seqid", ["chr2", "chr9"])
+@pytest.mark.parametrize("fid", ["t1", "c1"])
+def test_a_feature_moved_to_another_sequence_is_found_there(fid, seqid):
+    """The R-tree files features by sequence. A moved one kept its old place
+    there, so `region()` on the new sequence did not return it."""
+
+    def move(parent, child):
+        child.seqid = seqid
+        return child
+
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    db.add_relation("g2", fid, child_func=move)
+    assert fid in [f.id for f in db.region(f"{seqid}:1-1000")]
+    assert fid not in [f.id for f in db.region("chr1:1-1000")]
+    batched = db.region_batched([(seqid, 1, 1000)]).to_pylist()
+    assert fid in [row["id"] for row in batched]
+    assert not db.validate(level="full").violations
+
+
+def test_a_callback_that_returns_a_feature_the_database_lacks_changes_nothing(hier_db):
+    def rename(parent, child):
+        child.id = "nope"
+        return child
+
+    with pytest.raises(FeatureNotFoundError, match="nope"):
+        hier_db.add_relation("g1", "e1", child_func=rename)
+    assert "e1" not in [c.id for c in hier_db.children("g1", level=1)]
+    assert not hier_db.validate().violations
+
+
 def test_a_merged_feature_gets_an_id_no_feature_has():
     """A merge names its result `<featuretype>_<n>`, stepping past an id the
     file already uses."""

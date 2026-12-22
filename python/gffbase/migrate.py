@@ -372,6 +372,12 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
         # Notes a transaction the caller has open, so that the handle reads
         # back the routing state set below once that transaction ends.
         db._require_writable("coalesce_multipart")
+    version = _read_version(con) or "1"
+    if version != SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"coalesce_multipart() needs a schema v{SCHEMA_VERSION} database and this one is "
+            f"v{version}. gffbase.migrate.migrate_v1_to_v2() upgrades a v1 database."
+        )
     own_transaction = not in_transaction(con)
     if own_transaction:
         con.execute("BEGIN TRANSACTION")
