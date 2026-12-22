@@ -41,6 +41,8 @@ from gffbase import FeatureDB, SchemaVersionError, create_db
 from gffbase.migrate import coalesce_multipart, migrate_v1_to_v2
 from gffbase.validate import validate_db
 
+from tests._commit_fails import CommitFails
+
 V1_DIR = Path(__file__).parent / "data" / "v1"
 V1_SOURCE = V1_DIR / "schema_v1_source.gff3"
 
@@ -250,6 +252,39 @@ def test_opening_a_v1_database_upgrades_it_by_default(v1_db):
 def test_upgrade_never_leaves_the_file_alone(v1_db):
     db = FeatureDB(str(v1_db), upgrade="never")
     assert db._v1_shim is True
+    db.conn.close()
+    con = duckdb.connect(str(v1_db), read_only=True)
+    try:
+        assert dict(con.execute("SELECT key, value FROM meta").fetchall())["schema_version"] == "1"
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("write", ["update", "delete", "_insert"])
+def test_a_v1_database_left_unmigrated_refuses_writes_it_cannot_take(v1_db, write):
+    """`upgrade="never"` reads a v1 database as it is. A write that keeps v2
+    tables in step refuses up front, says how to upgrade, and leaves the
+    file at v1 with nothing changed. `delete()` used to remove the features
+    and their attributes and then fail on the missing `segments` table,
+    leaving their edges and closure rows behind."""
+    db = FeatureDB(str(v1_db), upgrade="never")
+    feature = next(db.all_features())
+
+    def counts():
+        return [
+            db.conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("features", "attributes", "edges", "closure")
+        ]
+
+    before = counts()
+    action = {
+        "update": lambda: db.update([feature]),
+        "delete": lambda: db.delete(feature.id),
+        "_insert": lambda: db._insert(feature),
+    }[write]
+    with pytest.raises(SchemaVersionError, match="migrate_v1_to_v2"):
+        action()
+    assert counts() == before
     db.conn.close()
     con = duckdb.connect(str(v1_db), read_only=True)
     try:
@@ -589,3 +624,21 @@ def test_a_refused_coalesce_leaves_the_database_as_it_was(tmp_path):
     assert state() == before
     # ...and the connection is usable, not stuck in an aborted transaction.
     assert db["x"].featuretype == "CDS"
+
+
+def test_a_v1_handle_rolls_back_relations_added_inside_the_callers_transaction(v1_db):
+    """A v1 database read as it is still takes `add_relations()`. After a
+    rollback the handle reads its routing state again, with no v2 column to
+    read, and from `closure` itself when `meta` has no depth, as files from
+    before that key do not."""
+    db = FeatureDB(str(v1_db), upgrade="never")
+    db.conn.execute("DELETE FROM meta WHERE key = 'closure_max_depth'")
+    db.conn.execute("BEGIN TRANSACTION")
+    db.add_relations([("g1", "e1")])
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["e1", "t1"]
+    db.conn.execute("ROLLBACK")
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["t1"]
+    assert db._closure_max_depth == 2
+    db.add_relations([("g1", "e1")])
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["e1", "t1"]
+    db.conn.close()

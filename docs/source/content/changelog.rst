@@ -133,6 +133,35 @@ Fixed
   convention. The docstring also said a missing ``name_field`` falls back to the
   feature id; it falls back to ``.``, as in gffutils.
 
+- **A write inside your own transaction could leave wrong answers after a
+  rollback.** ``update()`` joins a transaction you opened on ``db.conn``, and
+  ``delete()``, ``add_relations()`` and ``coalesce_multipart()`` run inside one. Each write refreshes what
+  the handle keeps in memory to route queries: the deepest closure level,
+  whether anything is multipart, the seqid bands. A rollback did not undo
+  that. After rolling back the delete of the last multipart feature, the
+  restored feature read as one segment and a query in its intron returned it;
+  after rolling back a delete that made the hierarchy shallower,
+  ``children(level=None)`` came back cut short. Answers a loop had prefetched
+  inside the transaction were reused after it, too. The handle now notices
+  that the transaction has ended and reads its state again.
+
+- **Deleting a fused feature broke every later** ``update()`` **in strict mode.**
+  ``delete()`` kept the record of how the feature's id was resolved
+  (``id_conflicts``, or ``duplicates`` for a renamed duplicate), naming a feature
+  that no longer existed. ``gffbase validate`` reported it (INV-13), and since a
+  strict database's ``update()`` validates before it commits, it refused every
+  update after that. ``delete()`` now removes those records with the feature.
+
+- ``delete()``, ``add_relations()`` **and** ``_insert()`` **could stop part-way.** Each
+  runs several statements, one at a time, so a failure part-way, such as an
+  interrupt during the closure rebuild, left some of them applied: features
+  deleted but their edges kept, or the closure emptied and never rebuilt. Each
+  is now one transaction, as ``update()`` already was. On a schema v1 database
+  opened with ``upgrade="never"``, ``delete()`` did exactly that: it removed the
+  features and their attributes, then failed on the missing ``segments`` table.
+  ``delete()`` and ``_insert()`` now refuse such a database up front, as ``update()``
+  does, and say how to upgrade it.
+
 .. _changelog--unreleased-testing-and-ci:
 
 Testing and CI

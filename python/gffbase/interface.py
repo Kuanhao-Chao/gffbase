@@ -48,13 +48,13 @@ from gffbase._dbutil import (
     connect,
     default_threads,
     fetch_one,
-    in_transaction,
     register,
     scalar,
     scalar_or,
     to_arrow,
     to_pandas,
     to_polars,
+    transaction_id,
 )
 from gffbase.exceptions import (
     ClosedDatabaseError,
@@ -452,6 +452,8 @@ class FeatureDB:
         self._window_size: dict[tuple, int] = {}
         self._epoch = 0
         self._writing = 0
+        # The caller's open transaction a write went into, until it ends.
+        self._caller_txid: int | None = None
 
         if upgrade not in ("auto", "never", "error"):
             raise ValueError(f"upgrade must be 'auto', 'never' or 'error'; got {upgrade!r}")
@@ -859,6 +861,8 @@ class FeatureDB:
                 f"{op}() on a closed FeatureDB: the connection was released by close(). "
                 "Open a new FeatureDB, or use `with FeatureDB(path) as db:` to scope it."
             )
+        if self._caller_txid is not None:
+            self._settle()
 
     def _require_writable(self, op: str) -> None:
         self._require_open(op)
@@ -867,6 +871,89 @@ class FeatureDB:
                 f"{op}() writes, but this FeatureDB was opened with read_only=True. "
                 "Reopen it without read_only to modify the database."
             )
+        txid = transaction_id(self.conn)
+        if txid is not None:
+            self._caller_txid = txid
+
+    def _require_v2(self, op: str) -> None:
+        """Refuse a write a v1 database opened as it is cannot take.
+
+        Such a file lacks the tables and columns v2 writes keep in step
+        (`segments`, `id_conflicts`, `raw_id`, ...), so the write would fail
+        part-way or leave two schemas mixed in one file.
+        """
+        if self._v1_shim:
+            raise SchemaVersionError(
+                f"{op}() needs a schema v2 database and {self.dbfn} is v1. Upgrade it "
+                "with gffbase.migrate.migrate_v1_to_v2(), or reopen with upgrade='auto'."
+            )
+
+    @contextlib.contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """Make a write all or nothing.
+
+        A write is several statements, and one failing part-way -- a full
+        disk, an interrupt during the closure rebuild -- must not leave half
+        of it behind: features gone but their edges kept, or the closure
+        emptied and never rebuilt. Inside a transaction the caller opened the
+        write joins it, and the caller's commit or rollback decides (see
+        `_settle`). Call after `_require_writable`, which notes that
+        transaction.
+        """
+        if self._caller_txid is not None:
+            yield
+            return
+        saved = (self._closure_max_depth, self._n_multipart, dict(self._seqid_y_map))
+        self.conn.execute("BEGIN TRANSACTION")
+        try:
+            yield
+            self.conn.execute("COMMIT")
+        except BaseException:
+            # Suppressed: DuckDB rolls back a COMMIT that fails (a full disk)
+            # itself, and refuses everything on a connection it has
+            # invalidated. The error to report is the one that caused it.
+            with contextlib.suppress(duckdb.Error):
+                self.conn.execute("ROLLBACK")
+            # Refreshed from rows that no longer exist.
+            self._closure_max_depth, self._n_multipart, self._seqid_y_map = saved
+            raise
+
+    def _settle(self) -> None:
+        """Re-read the state a write refreshed, once the caller's transaction
+        it went into has ended.
+
+        A write refreshes what this handle keeps to route queries -- the
+        deepest closure level, the multipart count, the seqid bands -- from
+        the rows it leaves. Inside a transaction the caller opened, those rows
+        last only if the caller commits, and nothing tells gffbase which way
+        it went. So when `txid_current()` has moved on, the state is read
+        again from `meta`, which a rollback restores with everything else,
+        and answers prefetched inside the transaction are dropped. Left as it
+        was, a rolled-back delete of the last multipart feature read the
+        restored one as a single segment, and a rolled-back delete that made
+        the hierarchy shallower cut `children(level=None)` short.
+        """
+        try:
+            txid = scalar_or(self.conn, "SELECT txid_current()", None)
+        except duckdb.Error:
+            # A transaction a failed statement aborted refuses everything but
+            # ROLLBACK, which this check must not stand in the way of. The
+            # next call asks again.
+            return
+        if txid == self._caller_txid:
+            return
+        self._caller_txid = None
+        self._epoch += 1
+        meta = self._read_meta()
+        depth = meta.get("closure_max_depth")
+        if depth is None:
+            depth = scalar_or(self.conn, "SELECT MAX(depth) FROM closure", 0)
+        self._closure_max_depth = int(depth)
+        if not self._v1_shim:
+            self._n_multipart = self._read_n_multipart(meta)
+        if self._rtree_built:
+            rows = self.conn.execute("SELECT seqid, seqid_y FROM seqid_map").fetchall()
+            self._seqid_y_map = {s: int(y) for s, y in rows}
 
     def _ensure_write_indexes(self) -> None:
         """Build the indexes only writes use (see `schema.WRITE_INDEXES`).
@@ -2492,9 +2579,12 @@ class FeatureDB:
         """Delete features, and everything that referenced them.
 
         Removes the rows from `features`, `attributes`, `segments` and `edges`,
-        then rebuilds the transitive closure so no path through a deleted node
-        survives -- deleting a transcript really does remove its exons from its
-        gene's descendants.
+        and the records of how their ids were resolved, then rebuilds the
+        transitive closure so no path through a deleted node survives --
+        deleting a transcript really does remove its exons from its gene's
+        descendants. All or nothing: a failure part-way leaves the database as
+        it was, or, inside a transaction you opened, leaves the outcome to
+        your commit or rollback.
 
         Args:
             features: A feature id, a `Feature`, or an iterable of either.
@@ -2506,6 +2596,8 @@ class FeatureDB:
 
         Raises:
             ReadOnlyError: The database was opened with `read_only=True`.
+            SchemaVersionError: The database is schema v1, opened with
+                `upgrade="never"`.
 
         Example::
 
@@ -2513,32 +2605,44 @@ class FeatureDB:
             db.delete([f.id for f in db.features_of_type("CDS")])
         """
         self._require_writable("delete")
+        self._require_v2("delete")
         ids = self._coerce_ids(features)
         if not ids:
             return self
         self._ensure_write_indexes()
         placeholders = ",".join("?" * len(ids))
-        self.conn.execute(f"DELETE FROM features WHERE id IN ({placeholders})", ids)
-        self.conn.execute(f"DELETE FROM attributes WHERE feature_id IN ({placeholders})", ids)
-        # `segments` too. Without this the segment rows outlive their feature,
-        # and `segments_all` joins them straight back -- so every physical-level
-        # consumer (`export_sqlite`, the validator, `explode_segments`) would
-        # keep reporting lines of a feature the caller deleted.
-        self.conn.execute(f"DELETE FROM segments WHERE feature_id IN ({placeholders})", ids)
-        self.conn.execute(
-            f"DELETE FROM edges WHERE parent IN ({placeholders}) OR child IN ({placeholders})",
-            ids + ids,
-        )
-        # Rebuild the closure rather than deleting the rows that mention these
-        # ids. Deleting only those rows leaves behind every *transitive* row
-        # that merely ROUTED THROUGH a deleted node: remove the mRNA from
-        # gene -> mRNA -> exon and the depth-2 `gene -> exon` row survives,
-        # because it names neither the mRNA as ancestor nor as descendant. So
-        # `children(gene, level=None)` kept yielding exons of a transcript
-        # that no longer existed. `update()` already rebuilds for the same
-        # reason; deletion needs it at least as much.
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+        with self._write_transaction():
+            self.conn.execute(f"DELETE FROM features WHERE id IN ({placeholders})", ids)
+            self.conn.execute(f"DELETE FROM attributes WHERE feature_id IN ({placeholders})", ids)
+            # `segments` too. Without this the segment rows outlive their
+            # feature, and `segments_all` joins them straight back -- so every
+            # physical-level consumer (`export_sqlite`, the validator,
+            # `explode_segments`) would keep reporting lines of a feature the
+            # caller deleted.
+            self.conn.execute(f"DELETE FROM segments WHERE feature_id IN ({placeholders})", ids)
+            self.conn.execute(
+                f"DELETE FROM edges WHERE parent IN ({placeholders}) OR child IN ({placeholders})",
+                ids + ids,
+            )
+            # How each id was resolved at ingest. Left behind, a record names
+            # a feature that no longer exists, `validate` reports it (INV-13),
+            # and a strict database's `update()`, which validates before it
+            # commits, refused every later update.
+            self.conn.execute(
+                f"DELETE FROM id_conflicts WHERE resolved_id IN ({placeholders})", ids
+            )
+            self.conn.execute(f"DELETE FROM duplicates WHERE new_id IN ({placeholders})", ids)
+            # Rebuild the closure rather than deleting the rows that mention
+            # these ids. Deleting only those rows leaves behind every
+            # *transitive* row that merely ROUTED THROUGH a deleted node:
+            # remove the mRNA from gene -> mRNA -> exon and the depth-2
+            # `gene -> exon` row survives, because it names neither the mRNA
+            # as ancestor nor as descendant. So `children(gene, level=None)`
+            # kept yielding exons of a transcript that no longer existed.
+            # `update()` already rebuilds for the same reason; deletion needs
+            # it at least as much.
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     def _rebuild_closure(self) -> None:
@@ -2630,11 +2734,7 @@ class FeatureDB:
         unknown = sorted(set(kwargs) - _update.UPDATE_KWARGS)
         if unknown:
             raise TypeError(f"update() got unexpected keyword argument(s): {unknown}")
-        if self._v1_shim:
-            raise SchemaVersionError(
-                f"update() needs a schema v2 database and {self.dbfn} is v1. Upgrade it "
-                "with gffbase.migrate.migrate_v1_to_v2(), or reopen with upgrade='auto'."
-            )
+        self._require_v2("update")
         options = IngestOptions(
             **kwargs,
             dialect=None if kwargs.get("force_dialect_check") else dict(self.dialect),
@@ -2654,36 +2754,17 @@ class FeatureDB:
             return self
         # Before the transaction, so the index outlives a rollback.
         self._ensure_write_indexes()
-        # All or nothing. A failure part-way -- a constraint, a full disk, an
-        # interrupt -- must not leave half an update behind. If the caller
-        # already has a transaction open, it owns the outcome: the update
-        # joins it, and the caller's commit or rollback decides. (Asking by
-        # issuing `BEGIN` would not do: a failed statement aborts the
-        # caller's transaction.)
-        began = not in_transaction(self.conn)
-        if began:
-            self.conn.execute("BEGIN TRANSACTION")
-        saved = (self._closure_max_depth, self._n_multipart, dict(self._seqid_y_map))
         try:
-            _update.merge(self, stage, options)
-            self._rebuild_closure()
-            self._refresh_depth_meta()
-            if options.resolved_mode.validation == VALIDATION_NCBI:
-                # A strict database promises it passes validation; an update
-                # must not quietly break that.
-                from gffbase.validate import validate_db
+            with self._write_transaction():
+                _update.merge(self, stage, options)
+                self._rebuild_closure()
+                self._refresh_depth_meta()
+                if options.resolved_mode.validation == VALIDATION_NCBI:
+                    # A strict database promises it passes validation; an
+                    # update must not quietly break that.
+                    from gffbase.validate import validate_db
 
-                validate_db(self.conn, level="fast", raise_on_error=True)
-        except BaseException:
-            if began:
-                self.conn.execute("ROLLBACK")
-                # The in-memory state was refreshed from rows that no longer
-                # exist.
-                self._closure_max_depth, self._n_multipart, self._seqid_y_map = saved
-            raise
-        else:
-            if began:
-                self.conn.execute("COMMIT")
+                    validate_db(self.conn, level="fast", raise_on_error=True)
         finally:
             stage.close()
         return self
@@ -2697,6 +2778,7 @@ class FeatureDB:
         derives ids from `id_spec` instead, so it cannot serve here.
         """
         self._require_writable("_insert")
+        self._require_v2("_insert")
         from gffbase.feature import ParsedFeature
         from gffbase.ingest import _ArrowBatchBuilder
 
@@ -2710,50 +2792,43 @@ class FeatureDB:
         builder = _ArrowBatchBuilder(seqid_map, has_spatial=bool(self._rtree_built))
         order = scalar_or(self.conn, "SELECT COALESCE(MAX(file_order), 0) FROM features", 0)
 
-        if isinstance(data, FeatureDB):
-            data = list(data.all_features())
         for feat in data:
+            if not isinstance(feat, Feature):
+                raise TypeError(f"_insert() takes a Feature, not {type(feat).__name__}")
             order += 1
-            if isinstance(feat, Feature):
-                blob = (
-                    feat._attributes_blob
-                    if feat._attributes_blob is not None
-                    else feat._format_attributes().encode("utf-8")
+            blob = (
+                feat._attributes_blob
+                if feat._attributes_blob is not None
+                else feat._format_attributes().encode("utf-8")
+            )
+            pairs = [(k, v, i) for k, vs in feat.attributes.items() for i, v in enumerate(vs)]
+            pf = ParsedFeature(
+                seqid=feat.seqid,
+                source=feat.source,
+                featuretype=feat.featuretype,
+                start=feat.start,
+                end=feat.end,
+                score=feat.score,
+                strand=feat.strand,
+                frame=feat.frame,
+                attributes_blob=blob,
+                attributes_pairs=pairs,
+                extra=list(feat.extra),
+            )
+            builder.append(feat.id or f"{feat.featuretype}_{order}", pf, order)
+        with self._write_transaction():
+            builder.flush_into(self.conn)
+            new_bands = [(k, v) for k, v in seqid_map.items() if k not in known]
+            if new_bands:
+                self.conn.executemany(
+                    "INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", new_bands
                 )
-                pairs = [(k, v, i) for k, vs in feat.attributes.items() for i, v in enumerate(vs)]
-                pf = ParsedFeature(
-                    seqid=feat.seqid,
-                    source=feat.source,
-                    featuretype=feat.featuretype,
-                    start=feat.start,
-                    end=feat.end,
-                    score=feat.score,
-                    strand=feat.strand,
-                    frame=feat.frame,
-                    attributes_blob=blob,
-                    attributes_pairs=pairs,
-                    extra=list(feat.extra),
-                )
-                fid = feat.id or f"{feat.featuretype}_{order}"
-            elif isinstance(feat, ParsedFeature):
-                pf = feat
-                fid = next(
-                    (v for k, v, _ in pf.attributes_pairs if k == "ID"),
-                    f"{pf.featuretype}_{order}",
-                )
-            else:
-                raise TypeError(f"_insert() does not accept {type(feat)!r}")
-            builder.append(fid, pf, order)
-        builder.flush_into(self.conn)
-        new_bands = [(k, v) for k, v in seqid_map.items() if k not in known]
-        if new_bands:
-            self.conn.executemany("INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", new_bands)
-        if self._rtree_built:
-            self._seqid_y_map = seqid_map
-        # Rebuild from edges, then re-read the statistics the dispatcher routes
-        # on -- an insert can introduce the first multipart feature.
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+            if self._rtree_built:
+                self._seqid_y_map = seqid_map
+            # Rebuild from edges, then re-read the statistics the dispatcher
+            # routes on -- an insert can introduce the first multipart feature.
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     def add_relation(
@@ -2816,12 +2891,15 @@ class FeatureDB:
                 if updated is not None:
                     touched[_require_feature_id(updated)] = updated
 
-        self.conn.executemany("INSERT INTO edges(parent, child) VALUES (?, ?)", edges)
-        for feature in touched.values():
-            self._write_back(feature)
-
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+        if touched:
+            # Before the transaction, so the index outlives a rollback.
+            self._ensure_write_indexes()
+        with self._write_transaction():
+            self.conn.executemany("INSERT INTO edges(parent, child) VALUES (?, ?)", edges)
+            for feature in touched.values():
+                self._write_back(feature)
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     @_mutates
@@ -3888,9 +3966,9 @@ class FeatureDB:
         happens in `finally`, which runs on exhaustion, on `break` (the
         generator is closed) and when an abandoned generator is collected;
         `close()` closes every cursor, busy or idle. One consequence: a
-        stream does not see writes made on `self.conn` inside an explicit,
-        uncommitted transaction. gffbase opens one only in `migrate`, which
-        does not stream.
+        stream does not see writes made on `self.conn` in a transaction that
+        has not committed, a caller's or the one a write runs in
+        (`_write_transaction`). No gffbase write reads through a stream.
         """
         self._require_open("query")
         cur = self._idle_cursors.pop() if self._idle_cursors else self.conn.cursor()

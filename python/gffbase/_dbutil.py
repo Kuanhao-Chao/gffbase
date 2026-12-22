@@ -428,8 +428,8 @@ def apply_settings(con: duckdb.DuckDBPyConnection, settings: dict) -> None:
         con.execute(f"SET {name} = {_sql_literal(value)}")
 
 
-def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
-    """True if `con` is inside an explicit transaction.
+def transaction_id(con: duckdb.DuckDBPyConnection) -> int | None:
+    """The id of the explicit transaction `con` is inside, or None.
 
     DuckDB exposes no such flag, and probing with `BEGIN` is not an option: a
     failed statement inside a transaction aborts it, so the probe would
@@ -440,4 +440,11 @@ def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
     """
     first = fetch_one(con, "SELECT txid_current()")
     second = fetch_one(con, "SELECT txid_current()")
-    return first is not None and second is not None and first[0] == second[0]
+    if first is None or second is None or first[0] != second[0]:
+        return None
+    return int(first[0])
+
+
+def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
+    """True if `con` is inside an explicit transaction."""
+    return transaction_id(con) is not None

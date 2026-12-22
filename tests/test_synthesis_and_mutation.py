@@ -503,6 +503,94 @@ def test_delete_of_a_middle_node_leaves_no_orphaned_closure_rows(hier_db):
     assert stale == 0, f"{stale} closure rows reference a deleted feature"
 
 
+def test_deleting_a_fused_feature_drops_its_resolution_record():
+    """Strict mode records each fused run in `id_conflicts`. Deleting the
+    feature drops its record too. Left behind, the record named a feature
+    that no longer existed, `validate` reported it (INV-13), and a strict
+    database's `update()`, which validates before it commits, refused every
+    later update."""
+    db = create_db(
+        "##gff-version 3\n"
+        "chr1\ts\tmRNA\t100\t900\t.\t+\t.\tID=t1\n"
+        "chr1\ts\tCDS\t100\t200\t.\t+\t0\tID=cds1;Parent=t1\n"
+        "chr1\ts\tCDS\t800\t900\t.\t+\t2\tID=cds1;Parent=t1\n",
+        ":memory:",
+        from_string=True,
+        mode="strict",
+    )
+    assert db.conn.execute("SELECT kind FROM id_conflicts").fetchall() == [("multipart",)]
+    db.delete("cds1")
+    assert db.conn.execute("SELECT count(*) FROM id_conflicts").fetchone()[0] == 0
+    assert not db.validate().violations
+    db.update("chr1\ts\texon\t100\t200\t.\t+\t.\tID=e1;Parent=t1\n", from_string=True)
+    assert [c.id for c in db.children("t1")] == ["e1"]
+
+
+def test_deleting_a_renamed_duplicate_drops_its_duplicates_row():
+    db = create_db(
+        "##gff-version 3\n"
+        "chr1\ts\tgene\t100\t900\t.\t+\t.\tID=g1\n"
+        "chr1\ts\tgene\t1100\t1900\t.\t+\t.\tID=g1\n",
+        ":memory:",
+        from_string=True,
+        merge_strategy="merge",
+    )
+    assert db.conn.execute("SELECT original_id, new_id FROM duplicates").fetchall() == [
+        ("g1", "g1_1")
+    ]
+    db.delete("g1_1")
+    assert db.conn.execute("SELECT count(*) FROM duplicates").fetchone()[0] == 0
+    assert not db.validate().violations
+
+
+@pytest.mark.parametrize("write", ["delete", "add_relations", "_insert"])
+def test_a_write_that_fails_part_way_leaves_the_database_as_it_was(hier_db, monkeypatch, write):
+    """A write is several statements. One failing part-way -- here, right
+    after the closure rebuild and the refresh every write ends with -- must
+    not leave the rest applied: features gone but their edges kept, or the
+    closure emptied and never rebuilt. The handle's routing state goes back
+    too, having been refreshed from rows the rollback undid."""
+
+    def snapshot():
+        return tuple(
+            hier_db.conn.execute(f"SELECT * FROM {table} ORDER BY ALL").fetchall()
+            for table in ("features", "attributes", "edges", "closure", "seqid_map", "meta")
+        )
+
+    def state():
+        return hier_db._closure_max_depth, hier_db._n_multipart, dict(hier_db._seqid_y_map)
+
+    before, routing = snapshot(), state()
+    refresh = hier_db._refresh_depth_meta
+
+    def refresh_then_fail():
+        refresh()
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(hier_db, "_refresh_depth_meta", refresh_then_fail)
+    new_gene = Feature(
+        seqid="chrNew",
+        source="s",
+        featuretype="gene",
+        start=1,
+        end=9,
+        strand="+",
+        id="n1",
+        attributes={"ID": ["n1"]},
+    )
+    action = {
+        "delete": lambda: hier_db.delete(["t1", "t2"]),
+        "add_relations": lambda: hier_db.add_relations([("g1", "e3")]),
+        "_insert": lambda: hier_db._insert(new_gene),
+    }[write]
+    with pytest.raises(RuntimeError, match="interrupted"):
+        action()
+    monkeypatch.undo()
+    assert snapshot() == before
+    assert state() == routing
+    assert not hier_db.validate().violations
+
+
 def test_mutation_refreshes_the_depth_the_dispatcher_routes_on(hier_db):
     """`_closure_max_depth` is read once at open and the dispatcher trusts it.
 
@@ -550,6 +638,16 @@ def test_add_relation_with_callbacks(hier_db):
     child = hier_db["cb"]
     hier_db.add_relation(parent, child, parent_func=parent_cb, child_func=child_cb)
     assert seen.get("parent_called") and seen.get("child_called")
+
+
+def test_inserting_anything_but_a_feature_is_a_type_error_and_writes_nothing(hier_db):
+    """`_insert` takes a `Feature`, as gffutils' does. A line of text or a
+    dict is refused before anything is written."""
+    before = hier_db.count_features_of_type()
+    for bad in ("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=x", {"id": "x"}):
+        with pytest.raises(TypeError, match="takes a Feature"):
+            hier_db._insert(bad)
+    assert hier_db.count_features_of_type() == before
 
 
 def test_update_appends_features(hier_db):
