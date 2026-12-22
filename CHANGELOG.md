@@ -170,6 +170,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   "unknown index type 'RTREE'". It now loads the spatial extension first, as
   `FeatureDB` does when it opens such a file.
 
+- **A `transform` that returned something other than a feature failed with an
+  `AttributeError` naming an internal field.** A gffutils transform that builds
+  a new `gffutils.Feature` did this. It is now a `TypeError` that says what a
+  transform may return: the feature it was given, a gffbase `Feature`, `True`
+  to keep the record as it is, or a false value to drop it.
+
 ### Testing and CI
 
 - **Python 3.11 is the floor everywhere.** CI tests 3.11, 3.12 and 3.14, with

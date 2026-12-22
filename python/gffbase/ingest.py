@@ -617,8 +617,9 @@ def _unwrap_transformed(result, original, dialect: dict | None = None):
     and a re-rendered column 9. Those edits used to be dropped, so a transform
     that renamed a gene stored the old name and reported nothing.
 
-    A gffbase `Feature` built from scratch is converted; anything else is
-    returned as-is.
+    A gffbase `Feature` built from scratch is converted. Anything else, such
+    as a `gffutils.Feature` a ported transform builds, is a TypeError here
+    rather than an AttributeError on an internal field further on.
     """
     from gffbase.feature import Feature
 
@@ -656,7 +657,19 @@ def _unwrap_transformed(result, original, dialect: dict | None = None):
             attributes_pairs=[(k, v, i) for k, vs in items.items() for i, v in enumerate(vs)],
             extra=list(result.extra),
         )
-    return result if result is not original else original
+    if result is original or isinstance(result, ParsedFeature):
+        return result
+    kind = type(result)
+    name = (
+        kind.__qualname__
+        if kind.__module__ == "builtins"
+        else f"{kind.__module__}.{kind.__qualname__}"
+    )
+    raise TypeError(
+        f"transform returned a {name}. Return the feature it was given (edited or "
+        "not), a gffbase Feature, True to keep the record as it is, or a false "
+        "value to drop it."
+    )
 
 
 # ---------------------------------------------------------------------------
