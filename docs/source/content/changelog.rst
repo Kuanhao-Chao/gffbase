@@ -197,6 +197,15 @@ Fixed
   transform may return: the feature it was given, a gffbase ``Feature``, ``True``
   to keep the record as it is, or a false value to drop it.
 
+- **A GFF3 column 9 with a space on both sides of its semicolons gave IDs
+  ending in a space.** In ``ID=g1 ; Name=x`` the ID read as ``g1``, with a
+  trailing space, so ``db["g1"]`` raised ``FeatureNotFoundError`` where
+  gffutils finds the gene, and ``db.dialect`` recorded ``"; "`` as the
+  separator, so a feature edited in such a file was written back with it.
+  Compat mode now reads the space before each ``;`` as part of the separator,
+  as gffutils does, in the Rust parser and the pure-Python fallback alike;
+  strict mode still keeps every byte.
+
 .. _changelog--unreleased-testing-and-ci:
 
 Testing and CI

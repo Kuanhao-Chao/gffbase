@@ -46,21 +46,28 @@ def parse_attributes(
 
     obs["leading semicolon"] = blob.lstrip().startswith(";")
     obs["trailing semicolon"] = blob.rstrip().endswith(";")
-    if "; " in blob:
-        obs["field separator"] = "; "
-    elif " ; " in blob:
+    # ` ; ` before `; `, as gffutils tests them: every ` ; ` column also
+    # contains `; `, so the other order never recorded the wider one.
+    if " ; " in blob:
         obs["field separator"] = " ; "
+    elif "; " in blob:
+        obs["field separator"] = "; "
     else:
         obs["field separator"] = ";"
 
     segments = _split_top_level_semicolons(blob, obs)
+    # `ID=g1 ; Name=x` spaces its semicolons, and gffutils splits on ` ; `:
+    # the space before each `;` is separator spelling, not the value's last
+    # byte. Kept, it named `g1 `. Compat only; strict keeps every byte.
+    spaced_semicolons = compat_whole_value_quotes and " ; " in blob
+    last = len(segments) - 1
 
     pairs: list[tuple[str, str, int]] = []
     keys_seen: dict[str, int] = {}
     order: list[str] = []
     detected_fmt = None
 
-    for raw_seg in segments:
+    for index, raw_seg in enumerate(segments):
         # Whitespace between attributes belongs to the separator, but GFF3
         # value bytes after ``=`` are data.  Trimming the whole segment made
         # ``Note= `` indistinguishable from ``Note=``.
@@ -82,9 +89,10 @@ def parse_attributes(
                 # ` g1 `. Strict keeps every byte.
                 eq = seg.find("=")
                 spaced_separator = eq > 0 and seg[eq - 1].isspace()
-                clean_val, was_quoted = _strip_whole_quotes(
-                    raw_val.strip(" ") if spaced_separator else raw_val
-                )
+                value = raw_val.strip(" ") if spaced_separator else raw_val
+                if spaced_semicolons and index < last and value.endswith(" "):
+                    value = value[:-1]
+                clean_val, was_quoted = _strip_whole_quotes(value)
             else:
                 clean_val, was_quoted = raw_val, False
         else:
