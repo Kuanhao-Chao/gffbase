@@ -15,6 +15,8 @@ do and do not claim.
 Reproducing a run
 -----------------
 
+.. docs-test: skip reason="the whole benchmark campaign"
+
 .. code-block:: bash
 
    pip install -e ".[bench,all]"
@@ -151,6 +153,8 @@ The headline sweep is **n = 1 per cell**: legacy ingest of the large corpora
 takes hours, and repeating the whole sweep three times is not a good use of a
 day. Run-to-run spread is instead measured on the two cheap corpora, which
 share the same code paths:
+
+.. docs-test: skip reason="a benchmark campaign"
 
 .. code-block:: bash
 
@@ -381,6 +385,8 @@ A sweep writes to ``benchmarks/out/`` (gitignored). The committed file the
 published tables are generated from is ``benchmarks/results/06_mega.json``, and
 copying between them used to be an undocumented manual step — so a fresh run
 could sit on disk while the docs kept rendering the previous measurement.
+
+.. docs-test: skip reason="a benchmark campaign"
 
 .. code-block:: bash
 

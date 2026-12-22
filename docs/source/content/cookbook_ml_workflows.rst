@@ -250,14 +250,13 @@ a 50 000-row ATAC-seq peak BED file?
 
   .. code-block:: python
 
-     for seqid in db.seqids():
-         ids_on_seqid = [r[0] for r in db.execute(
-             "SELECT id FROM features WHERE featuretype='transcript' AND seqid=?",
-             [seqid],
-         ).fetchall()]
-         table = db.children_batched(ids_on_seqid, featuretype="exon",
-                                     format="arrow")
-         yield table   # one Arrow table per chromosome → multiprocessing-ready
+     def exons_by_chromosome(db):
+         for seqid in db.seqids():
+             ids = [r[0] for r in db.conn.execute(
+                 "SELECT id FROM features WHERE featuretype = 'transcript' AND seqid = ?",
+                 [seqid],
+             ).fetchall()]
+             yield seqid, db.children_batched(ids, featuretype="exon", format="arrow")
 
 - **Multiple workers**: open the DB read-only with
   ``duckdb.connect(path, read_only=True)`` per worker — DuckDB's MVCC

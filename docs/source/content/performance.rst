@@ -352,6 +352,8 @@ of GENCODE takes 81 s under DuckDB 2.0.1 and 142 s under 1.5.5, and a 20 000-id
 Reproducing this
 ----------------
 
+.. docs-test: skip reason="the whole benchmark campaign"
+
 .. code-block:: bash
 
    pip install -e ".[bench,all]"

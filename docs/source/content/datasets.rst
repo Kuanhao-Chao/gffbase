@@ -9,6 +9,8 @@ belong to their publishers, and they update on their own schedules.
 
 Everything here is fetched by one script:
 
+.. docs-test: skip reason="downloads 257 MB of corpora"
+
 .. code-block:: bash
 
    python benchmarks/download_corpora.py            # all five, ~257 MB
@@ -98,15 +100,10 @@ ingests in twenty seconds.
 
    **RefSeq, MANE and GENCODE's GFF3 edition** all use the split-CDS
    convention: one CDS spread over several lines that share an ``ID``.
-   ``merge_strategy`` defaults to ``"error"`` — as it does in ``gffutils``, which
-   raises on these same files — so you say which reading you want:
-
-   .. code-block:: python
-
-      create_db(path, "out.duckdb", merge_strategy="create_unique")  # renamed rows
-      create_db(path, "out.duckdb", mode="strict")                   # one discontinuous feature
-
-   See :doc:`Compatibility & strict modes <modes>`.
+   ``create_db`` raises ``DuplicateIDError`` on them, as ``gffutils`` does, until you
+   say how to read them: ``merge_strategy="create_unique"`` renames the repeated
+   rows, and ``mode="strict"`` joins them into one discontinuous feature. See
+   :doc:`Compatibility & strict modes <modes>`.
 
 ----
 
@@ -215,6 +212,8 @@ fixtures, committed to the repository:
 
 These total under a megabyte and need no download, which is why the default
 ``pytest`` run needs no network. The corpus tests are opt-in:
+
+.. docs-test: skip reason="downloads the corpora, then runs the corpus tier"
 
 .. code-block:: bash
 

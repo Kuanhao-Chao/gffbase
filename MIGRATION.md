@@ -1,74 +1,63 @@
 # Migrating from `gffutils` to `gffbase`
 
-GFFBase is a drop-in successor to legacy
-[`gffutils`](https://github.com/daler/gffutils). For most users, the
-migration is one import change.
+gffbase keeps the API of [`gffutils`](https://github.com/daler/gffutils) and stores annotations in DuckDB instead of
+SQLite. Most scripts need a changed import and a rebuilt database:
 
-> ## ⚠️  READ THIS FIRST — loops over your own list of ids
->
-> **Loops over a gffbase iterator are fast; loops over a list of ids you
-> built yourself are not.** Since 0.3.0 a `children()`, `parents()` or
-> `db[id]` call on a feature an open iterator holds is prefetched with its
-> neighbours, so the canonical loop runs within 1.4–3.5× of gffutils' speed:
->
-> ```python
-> # ✅ Prefetched: the transcripts come from a gffbase iterator.
-> for gene in db.features_of_type("gene"):
->     for transcript in db.children(gene, level=1):
->         exons = list(db.children(transcript, featuretype="exon"))
-> ```
->
-> A call on an id from your own list has no stream to prefetch from, so it
-> is one DuckDB query -- about 1.5 ms, where SQLite answers in 0.05 ms:
->
-> ```python
-> # ❌ 50 000 separate queries: minutes on a whole genome.
-> for transcript_id in fifty_thousand_transcript_ids:
->     for exon in db.children(transcript_id, featuretype="exon"):
->         starts.append(exon.start)
->         ends.append(exon.end)
-> ```
->
-> DuckDB is an **OLAP** engine, built for set-based queries; a single
-> statement costs a fixed ~0.2 ms before it reads a row. SQLite (legacy
-> gffutils) is **OLTP** -- its B-tree seek on a cache-warm file is
-> microseconds.
->
-> ### ✅ The fix — one canonical PyArrow snippet
->
-> ```python
-> # ✅ ONE set-based SQL query for all 50 000 transcripts.
-> # Returns a zero-copy pyarrow.Table — no `Feature` object is ever
-> # constructed — one set-based query instead of N.
-> exons = db.children_batched(
->     fifty_thousand_transcript_ids,
->     featuretype="exon",
->     format="arrow",         # or "df" / "polars"
-> )
->
-> # NumPy / PyTorch / JAX / Hugging Face datasets — all native.
-> starts = exons.column("start").to_numpy()
-> ends   = exons.column("end").to_numpy()
->
-> # The "anchor" column carries the input transcript_id for each row,
-> # so you can groupby in Python or downstream Arrow tooling without
-> # re-issuing N queries:
-> import pyarrow.compute as pc
-> per_tx_exon_count = pc.value_counts(exons.column("anchor"))
-> ```
->
-> If your code has a `for x in ids: db.children(x, …)` loop over ids that
-> did not come from a gffbase iterator, and you care about wall time,
-> **convert it now**. It is the only change required for *performance*; §6
-> lists the behaviour changes that may require one for *correctness*.
+```diff
+-import gffutils
++import gffbase as gffutils
+```
 
----
+```python
+import gffbase
 
-## 1. Drop-in compatibility — the easy part
+path = gffbase.example_filename("hierarchy.gff3")   # one gene with two transcripts
+db = gffbase.create_db(path, "annotation.duckdb", force=True)
+print([exon.id for exon in db.children("g1", featuretype="exon")])
+```
 
-Every public surface from legacy `gffutils` is preserved verbatim:
+Read two sections before a production run: the next one, because loops over your own list of IDs get slower, and
+[section 6](#6-what-is-different), which lists where results differ.
 
-| `gffutils` symbol | `gffbase` equivalent |
+## Loops over your own list of IDs
+
+Loops over a gffbase iterator are fast. When you call `children()`, `parents()` or `db[id]` on a feature that an open
+iterator returned, gffbase fetches the answers for its neighbours in the same query. Such loops take 1.4 to 3.5 times
+as long as in gffutils.
+
+```python
+for gene in db.features_of_type("gene"):
+    for transcript in db.children(gene, level=1):
+        exons = list(db.children(transcript, featuretype="exon"))
+```
+
+A call on an ID from your own list has no iterator to work ahead from. Each one is a DuckDB query of its own: about
+1.3 ms, where SQLite answers in 0.05 ms. Over 50,000 transcripts that is about a minute.
+
+```python
+transcript_ids = ["t1", "t2"]                       # imagine 50,000
+
+for transcript_id in transcript_ids:                # one query per transcript
+    for exon in db.children(transcript_id, featuretype="exon"):
+        print(transcript_id, exon.start, exon.end)
+```
+
+Ask for all of them in one query instead. The answer is a `pyarrow.Table`, and no `Feature` objects are built:
+
+```python
+import pyarrow.compute as pc
+
+exons = db.children_batched(transcript_ids, featuretype="exon", format="arrow")   # or "df", "polars"
+starts = exons.column("start").to_numpy()
+ends = exons.column("end").to_numpy()
+
+# The "anchor" column holds the transcript ID that each row answers.
+exons_per_transcript = pc.value_counts(exons.column("anchor"))
+```
+
+## 1. What stays the same
+
+| `gffutils` | `gffbase` |
 |---|---|
 | `gffutils.create_db(path, dbfn, ...)` | `gffbase.create_db(path, dbfn, ...)` |
 | `gffutils.FeatureDB(dbfn)` | `gffbase.FeatureDB(dbfn)` |
@@ -77,88 +66,45 @@ Every public surface from legacy `gffutils` is preserved verbatim:
 | `gffutils.GFFWriter(...)` | `gffbase.GFFWriter(...)` |
 | `gffutils.merge_criteria.*` | `gffbase.merge_criteria.*` |
 | `gffutils.example_filename(name)` | `gffbase.example_filename(name)` |
-| Exceptions (`FeatureNotFoundError`, …) | same names |
+| `FeatureNotFoundError` and the other exceptions | same names |
 
-<!-- docs-test: skip reason="illustrative: needs a real annotation file and the gffutils package" -->
-```python
-# Before
-import gffutils
-db = gffutils.create_db("annotation.gff3", "annotation.db")
+gffbase provides **86 of 89 symbols (97%)** of gffutils 0.14's public API. The other three are a leftover loop variable, a
+second copy of the version string and a self-test function. Every `FeatureDB` method accepts the arguments its gffutils
+counterpart does, and the ones that return features return iterators of `Feature` objects.
 
-# After
-import gffbase as gffutils      # one-line alias migration
-db = gffutils.create_db("annotation.gff3", "annotation.duckdb")
-```
+CI runs gffbase against gffutils 0.14 on the same files. Each known difference is recorded in
+[`tests/parity/deviations.toml`](https://github.com/Kuanhao-Chao/gffbase/blob/main/tests/parity/deviations.toml), and a
+difference missing from that file fails the build.
 
-### The one addition worth making straight away: close the handle
+### Close the database
 
-`gffutils` uses SQLite, which hands out shared connections and never locks a
-reader out. gffbase uses DuckDB, which takes an **exclusive lock on the
-database file for the life of a writable handle**. Ported code that opens a
-database and never closes it will work — right up until something else needs
-that file:
+DuckDB locks the database file for as long as a writable handle is open, which SQLite doesn't. A script that never
+closes its database works until something else needs the file: another process can't open it, and Windows won't let you
+delete or replace it. Use `with`, or call `close()`:
 
-<!-- docs-test: skip reason="illustrative: names annotation.gff3, which the reader supplies" -->
 ```python
 from gffbase import FeatureDB, create_db
 
-# Best: scope it.
-with create_db("annotation.gff3", "annotation.duckdb", force=True) as db:
-    ...
+db.close()
 
-with FeatureDB("annotation.duckdb") as db:
-    ...
-
-# Or close it yourself.
-db = FeatureDB("annotation.duckdb")
-try:
-    ...
-finally:
-    db.close()
+with create_db(path, "annotation.duckdb", force=True) as db:
+    print(db.count_features_of_type("gene"))
 ```
 
-Two symptoms tell you the lock is the problem: another process cannot open the
-database, and on Windows the file cannot be deleted or replaced.
+Read-only handles share the file, so any number of processes can read it at once. In a PyTorch `DataLoader` or a
+`multiprocessing.Pool`, open one in each worker:
 
-If you fan work out across processes — a PyTorch `DataLoader` with
-`num_workers > 1`, or a `multiprocessing.Pool` — open each worker's handle
-**read-only**, which takes no exclusive lock and so allows any number of
-concurrent readers:
-
-<!-- docs-test: skip reason="illustrative: names annotation.duckdb, which the reader supplies" -->
 ```python
 with FeatureDB("annotation.duckdb", read_only=True) as db:
-    ...
+    print(db["g1"].featuretype)
 ```
 
-Full detail: [Connections & concurrency](https://khchao.com/gffbase/content/connections.html).
+[Connections & concurrency](https://khchao.com/gffbase/content/connections.html) covers threads and processes.
 
-All `FeatureDB` methods (`children`, `parents`, `region`,
-`features_of_type`, `interfeatures`, `merge`, `bed12`, `update`,
-`delete`, `add_relation`, `execute`, …) accept the same arguments and
-return generators of `Feature` objects — identical to the legacy API.
+## 2. What you gain without changing code
 
-The **storage backend** changes (DuckDB instead of SQLite). This is
-transparent for almost all callers, but raw SQL queries that hit the
-legacy schema directly via `db.execute(...)` need rewriting against
-the GFFBase schema (or against the SQLite-compat views; see §4). We
-also ship `gffbase.export_sqlite(con, path)` to dump a GFFBase
-database into a legacy `.sqlite` file when you need the old format.
-
----
-
-## 2. What you gain immediately, no code changes
-
-Head-to-head against legacy `gffutils` across the five canonical human-genome
-annotation releases:
-
-**Ingest is faster on every corpus, 1.92× to 3.62×,** into a database 0.61× to 0.89×
-the size of the SQLite one. On top of that you gain the spatial index, batched
-extraction, and SQL over the whole corpus — and no ratio is published at all
-unless both engines' correctness signatures agree. The GTF row is the
-inference-disabled arm, the configuration least favourable to gffbase.
-`peak RSS` is ingest **plus exhaustive validation**; `validate_db` defaults
-to `sample=200` and the CLI never overrides it.
+Ingest is faster than in gffutils across the five canonical human-genome annotation releases, by 1.92× to 3.62×, and the
+database is 0.61× to 0.89× the size of the SQLite one. Both engines' answers are compared before a ratio is published.
 
 <!-- BEGIN GENERATED: corpus-table -->
 | Corpus | Format | Lines | gffbase ingest | legacy ingest | speedup | peak RSS (ingest + full validation) | spatial qps | batched (5 k anchors) |
@@ -177,227 +123,156 @@ to `sample=200` and the CLI never overrides it.
 *Generated from `benchmarks/results/06_mega.linux-x86_64.json` by `tools/gen_benchmark_tables.py`. Do not edit by hand.*
 <!-- END GENERATED: benchmark-provenance -->
 
-“Censored at” marks a legacy run killed at its safety valve without finishing;
-it supplies neither a completed wall nor a speedup. Method and fairness
-constraints: [Methodology](https://khchao.com/gffbase/content/methodology.html).
+The GTF row was measured without transcript inference, the setting that favours gffbase least. Peak RSS covers ingest and
+an exhaustive validation that no default runs. "Censored at" marks a gffutils run stopped at its time limit; it has no
+time and no speedup. [Methodology](https://khchao.com/gffbase/content/methodology.html) describes the setup.
 
-| Workload (MANE v1.5, per call) | gffbase 0.3.0 | gffbase 0.2.1 | `gffutils` 0.14 |
+Per call, on MANE v1.5:
+
+| Workload | gffbase 0.3.0 | gffbase 0.2.1 | `gffutils` 0.14 |
 |---|---|---|---|
 | `db.region(seqid, start, end)`, 10 kb window | ~1.5 ms | ~2 ms | ~3.5 ms |
 | `for g in db.features_of_type("gene"): db.children(g, level=1)` | ~0.15 ms | ~5 ms | ~0.06 ms |
 | `... for t in db.children(g, level=1): db.children(t, featuretype="exon")` | ~0.39 ms | ~10 ms | ~0.27 ms |
 | `for e in db.features_of_type("exon"): db.parents(e, featuretype="gene")` | ~0.08 ms | ~5 ms | ~0.05 ms |
-| `db.children(id, level=1)` on an id from your own list | ~1.3 ms | ~5 ms | ~0.05 ms |
-| `db[id]` on an id from your own list | ~0.5 ms | ~0.6 ms | ~0.03 ms |
-| `db.children_batched(ids, format="arrow")` | one query for all ids, no Python `Feature` objects | same | not available |
+| `db.children(id, level=1)` on an ID from your own list | ~1.3 ms | ~5 ms | ~0.05 ms |
+| `db[id]` on an ID from your own list | ~0.5 ms | ~0.6 ms | ~0.03 ms |
+| `db.children_batched(ids, format="arrow")` | one query for all IDs | same | not available |
 
-Loops over a gffbase iterator are prefetched (rows 2-4) and run within
-1.4–3.5× of gffutils; a call on an id from your own list is a DuckDB query of its own,
-about ten to thirty times slower than SQLite's point lookup -- bring those
-loops into one query with `children_batched`, `region_batched` or SQL through
-`db.execute`, and the comparison reverses. Measured with
-`benchmarks/08_loops.py` (loops, answers checked against gffutils) and
-`benchmarks/07_profile.py` (single calls); see the
-[tuning](https://khchao.com/gffbase/content/tuning.html) page.
+The loops come from `benchmarks/08_loops.py`, which checks the answers against gffutils, and the single calls from
+`benchmarks/07_profile.py`. [Tuning](https://khchao.com/gffbase/content/tuning.html) explains what affects them.
 
-Your existing `gffutils` script gets the spatial and whole-table query wins
-the moment you swap the import; its loops over gffbase iterators stay within a
-few times their speed, and its loops over id lists of its own get slower. To turn those
-into the batched-extraction win, see the warning at the top of this page.
+## 3. Why single lookups are slower and batches faster
 
----
+DuckDB is built for queries over many rows: joins, aggregations and scans. It spends about 0.2 ms preparing any query,
+however small. SQLite is built for looking up one row, which takes it microseconds. A loop of small lookups pays DuckDB's
+fixed cost each time, and a batched call pays it once.
 
-## 3. ⚠️  Deep-dive: the OLAP vs OLTP tradeoff
+### Batched methods
 
-DuckDB is an **OLAP** engine. It's optimized for big set-based queries
-(JOINs, aggregations, scans of millions of rows). SQLite is an **OLTP**
-engine — optimized for tiny indexed point lookups against cache-warm
-pages. **For tiny, repeated point queries against a cache-warm DB,
-SQLite (and therefore legacy gffutils) is faster.**
-
-The fix is the canonical PyArrow snippet at the top of this page. At the scale
-of tens of thousands of anchors the row-by-row gffbase loop is the slowest
-option available and the batched call is the fastest, by a wide margin in both
-directions — because the batched call issues one set-based query and never
-constructs a Python `Feature`. Current measurements:
-[Performance](https://khchao.com/gffbase/content/performance.html).
-
-### Vectorized methods at a glance
-
-| Vectorized method | Replaces this loop |
+| Method | Replaces this loop |
 |---|---|
-| `db.children_batched(ids, level=…, featuretype=…, format='arrow')` | `for x in ids: db.children(x, …)` |
-| `db.parents_batched(ids, …, format='arrow')` | `for x in ids: db.parents(x, …)` |
-| `db.region_batched(regions, …, format='arrow')` | `for r in regions: db.region(r, …)` |
+| `db.children_batched(ids, level=..., featuretype=..., format="arrow")` | `for x in ids: db.children(x, ...)` |
+| `db.parents_batched(ids, ..., format="arrow")` | `for x in ids: db.parents(x, ...)` |
+| `db.region_batched(regions, ..., format="arrow")` | `for r in regions: db.region(r, ...)` |
 
-`format` accepts `"arrow"` (default — `pyarrow.Table`), `"df"`
-(`pandas.DataFrame`), or `"polars"` (`polars.DataFrame`). All three
-share memory with DuckDB's query buffers — no per-row Python
-materialization happens at any layer.
+`format` is `"arrow"` (the default, a `pyarrow.Table`), `"df"` (a `pandas.DataFrame`) or `"polars"` (a
+`polars.DataFrame`).
 
-### When you don't need to migrate the pattern
+### When a loop is fine
 
-- One-off scripts that ask `db[gene_id]` or `db.children(gene)` for
-  fewer than ~100 anchors.
-- Small annotations (< 100 k features) where SQL startup overhead is
-  not visible.
+Keep the loop if it asks about fewer than 100 or so IDs, or if the time doesn't matter to you. Switch to a batched call
+for work such as extracting ML features, or finding every CDS that overlaps the 50,000 rows of a BED file.
 
-For everything else — ML feature extraction, BED12 export of every
-transcript, "for each peak in this 50 000-row BED file find every
-overlapping CDS" — switch to `*_batched`.
+## 4. Raw SQL
 
----
+SQL that you pass to `db.execute()` runs on DuckDB and on gffbase's own tables: `features`, `attributes`, `edges` and
+`closure`. Two views have the columns that gffutils' tables have:
 
-## 4. SQL-compat views (for raw `execute()` users)
+```python
+db = FeatureDB("annotation.duckdb")
 
-Legacy code that did `db.execute("SELECT * FROM features WHERE …")`
-hits the new DuckDB schema (`features`, `attributes`, `edges`,
-`closure`). Two compatibility views provide the legacy column shapes:
-
-```sql
--- features_compat: legacy SQLite-style 12-column features table.
-SELECT * FROM features_compat WHERE seqid = 'chr1' LIMIT 5;
-
--- relations_compat: legacy parent/child/level table.
-SELECT parent, child, level FROM relations_compat WHERE level = 1;
+rows = db.execute("SELECT * FROM features_compat WHERE seqid = 'chr1' LIMIT 5").fetchall()
+pairs = db.execute("SELECT parent, child, level FROM relations_compat WHERE level = 1").fetchall()
 ```
 
-The `attributes` column on `features_compat` is the **raw col-9
-bytes** (UTF-8), not legacy-style JSON. If your raw-SQL code parses
-JSON out of that column, switch to querying the normalized
-`attributes` table directly:
+The `attributes` column of `features_compat` holds column 9 as the file wrote it, where gffutils stores JSON. Code that
+parses that JSON should query the `attributes` table, which has a row per value:
 
-```sql
-SELECT a.value FROM attributes a
-WHERE a.feature_id = ? AND a.key = 'gene_biotype';
+```python
+names = db.conn.execute(
+    "SELECT value FROM attributes WHERE feature_id = ? AND key = ?", ["g1", "Name"]
+).fetchall()
 ```
 
-As one query this is fast: DuckDB scans the `key` and `value` columns with
-the filter pushed down, and no JSON is parsed.
+`db.conn` is the DuckDB connection. Use it for a query with `?` parameters, since `db.execute()` takes only the SQL, as in
+gffutils.
 
----
+## 5. Exporting to SQLite
 
-## 5. SQLite export — the safety valve
-
-If a downstream tool only knows how to read legacy
-`gffutils`-compatible SQLite files:
+For a tool that reads only gffutils' SQLite files, export one:
 
 ```python
 from gffbase import export_sqlite
-export_sqlite(db.conn, "legacy_compatible.sqlite")
+
+export_sqlite(db.conn, "legacy.db")
 ```
 
-Produces a SQLite database with the original gffutils schema,
-populated UCSC `bin` column, and the closure flattened back into
-`relations(parent, child, level)`. The downstream tool can open this
-file with `gffutils.FeatureDB("legacy_compatible.sqlite")`.
+The file has gffutils' schema, with the UCSC `bin` column filled in and the hierarchy in `relations(parent, child,
+level)`. `gffutils.FeatureDB("legacy.db")` opens it.
 
----
+## 6. What is different
 
-## 6. Things that changed (small list)
+### Storage and memory
 
-- **Storage backend**: SQLite → DuckDB. Database file extension is
-  `.duckdb` by convention. The legacy SQLite layout is reachable via
-  `export_sqlite()` (above) or the compat views.
-- **Disk size**: GFFBase databases are 0.61× to 0.89× the size of legacy SQLite
-  across the benchmark corpora, though they also hold a materialized transitive
-  closure and an R-tree -- which is what lets a hierarchy walk run as one query
-  with no recursion and a spatial query use a real spatial index.
-  Current measurements: [Performance](https://khchao.com/gffbase/content/performance.html).
-- **Peak RSS**: higher -- ingest alone peaks at 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3) on the benchmark
-  corpora, under a 512 MB DuckDB budget raised only for the steps that need
-  more, against 107–190 MB for `gffutils`, which writes through to SQLite.
-  The published tables show 2.9–61.9 GB because those runs also validate
-  exhaustively; `validate_db` defaults to `sample=200`, so no default path
-  pays that. To hold DuckDB to a fixed limit instead, pass
-  `pragmas={"memory_limit": ...}` (see [tuning](https://khchao.com/gffbase/content/tuning.html)).
-- **Hierarchy depth**: GFFBase materializes the closure to depth 8 by
-  default (vs depth 2 in legacy). Anything past 8 falls through to a
-  dynamic recursive CTE — the dispatcher is automatic.
-- **Attributes column shape**: in raw SQL, the legacy single-cell
-  JSON blob is replaced by a normalized
-  `attributes(feature_id, key, value, idx, seg_idx, ord)` long-form table.
-  Filtering by attribute is now an indexed query, not a full scan.
-- **Duplicate IDs**: NCBI RefSeq emits multiple GFF3 rows that share
-  `ID=cds-NP_xxx`. Under the default `mode="compat"` gffbase renames the
-  repeats as `gffutils.merge_strategy="create_unique"` would and records the
-  remap in `duplicates`. Under `mode="strict"` it instead **fuses them into
-  one discontinuous feature** — see below.
+- Databases are DuckDB files, `.duckdb` by convention. gffbase can't open a gffutils `.db` file, and says so without
+  changing it. Build the database again from the annotation file.
+- A database is 0.61× to 0.89× the size of the SQLite one, although it also stores the whole hierarchy and a spatial index.
+- Ingest needs more memory. It peaks at 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3), where gffutils needs 107 to 190 MB. The
+  published tables show 2.9 to 61.9 GB because those runs also validate every stored attribute.
+  `pragmas={"memory_limit": ...}` sets a fixed limit for DuckDB; see
+  [Tuning](https://khchao.com/gffbase/content/tuning.html).
 
-### Behaviour changes that can change your results
+### Results that differ from gffutils
 
-These are the ones worth reading before a production run. Each is small in
-isolation; each can change what your script computes.
+- `children()` and `parents()` without a `level` reach every depth. gffutils stores two levels, so in a deeper hierarchy
+  it returns fewer features.
+- `"some_id" in db` is `False` for a missing ID. gffutils raises `FeatureNotFoundError`.
+- An unescaped comma always separates two attribute values, as GFF3 says. gffutils keeps a comma followed by a space inside
+  the value, so `description=kinase, subunit 1` is one value there and two here.
+- `order_by="score"` sorts scores as numbers, with missing ones last. gffutils sorts them as text.
+- `iter_by_parent_childs()` honours `level`, which gffutils accepts and ignores.
+- `create_splice_sites()` works on files where gffutils raises `KeyError`.
+- `update()` extends an inferred gene or transcript to cover new children, removes the old parent link when
+  `merge_strategy="replace"` replaces a feature, writes no `.bak` file, and raises `TypeError` for an unknown keyword.
+- `helpers.canonical_transcripts()` picks the longest transcript for a gene without a CDS. gffutils picks the shortest.
+- `pragmas` takes DuckDB settings, and SQLite ones have no effect. A subclass of `_DBCreator` that overrides a method per
+  row has no effect either; use `create_db(transform=...)`.
 
-- **`merge_all` now persists.** It always documented that "the resulting
-  records are added to the database", and did not. It also returned every
-  input feature rather than only genuine merges, and accepted
-  `exclude_components` while ignoring it. All three are fixed, so a script
-  that called `merge_all` expecting a read-only generator now **writes to the
-  database** and gets back a shorter list.
-- **`merge_criteria.overlap_*_threshold` changed meaning.** They were distance
-  tests (`abs(acc.end - cur.start) <= threshold`) and are now range tests, so
-  a feature lying entirely inside the accumulator merges where it did not
-  before. If you pass one of these to `merge` or `merge_all`, the set of
-  features that merge has changed.
-- **`create_introns` computes per transcript.** It treated
-  `grandparent_featuretype="gene"` as the direct anchor and pooled every
-  isoform's exons into one list, so for a multi-isoform gene the "introns"
-  spanned transcript boundaries. On `FBgn0031208.gff` that was 1 where the
-  oracle finds 3.
-- **Splice sites are 2 bp**, strand-aware (`five_prime_cis_splice_site` /
-  `three_prime_cis_splice_site`), and carry the intron's merged attributes.
-  They were 1 bp, always typed `splice_site`, and attribute-less.
-- **`bed12` output changed**: no trailing comma on `blockSizes`/`blockStarts`,
-  `thin_featuretype` is honoured rather than ignored, and a feature with no
-  CDS is now marked entirely *thick* rather than entirely thin.
-- **Attribute values are percent-encoded on write.** Reading
-  `feature.attributes` and re-serializing used to drop the escaping, which
-  could emit structurally invalid GFF3 when a value contained `;` or `,`. If
-  you diff gffbase output against gffutils output you will now see them agree
-  where they previously did not. Note that space and non-ASCII are
-  deliberately *not* encoded, per the specification.
-- **Raw SQL against `features` returns ENVELOPE coordinates** for a
-  discontinuous feature — `MIN(start)`, `MAX(end)` over its segments, not the
-  coordinates of any one line. The `segments_all` view gives one row per
-  physical input line, which is what a line-oriented consumer wants.
-- **Coordinates can be NULL.** A GFF row may carry `.` in columns 4 and 5, and
-  gffbase preserves that rather than coercing to 0. Such features are not in
-  coordinate space and are skipped by `region()` and the derived-feature
-  methods.
-- **`type(f) is Feature` is no longer universally true.** A fused feature is a
-  `MultipartFeature`, which subclasses `Feature` and overrides none of the
-  compatibility surface. `isinstance` still holds.
-- **Derived features carry a mode-dependent `source`.** `gffutils_derived`
-  under `mode="compat"`, `gffbase_derived` under `mode="strict"`. If you
-  filter on that string, `db.derived_source` gives you the right one.
+[`tests/parity/deviations.toml`](https://github.com/Kuanhao-Chao/gffbase/blob/main/tests/parity/deviations.toml) has the
+full list, with the test for each entry.
+
+Duplicate IDs are handled the same way: `create_db` raises `DuplicateIDError` unless you pass a `merge_strategy`. RefSeq
+and MANE write one CDS as several lines that share an ID, so they need one. `merge_strategy="create_unique"` renames the
+repeats as gffutils does.
+
+### Strict mode
+
+`mode="strict"`, which gffutils doesn't have, reads lines that share an ID as one discontinuous feature:
+
+- The feature is a `MultipartFeature`, a subclass of `Feature`. `isinstance(f, Feature)` holds; `type(f) is Feature` does
+  not.
+- In raw SQL, its row in `features` spans all of its lines. The view `segments_all` has a row per line.
+- Introns, splice sites and other derived features have the source `gffbase_derived`. In the default mode it is
+  `gffutils_derived`, as in gffutils, and `db.derived_source` gives the right one.
+
+### If you used gffbase 0.1
+
+Version 0.2.0 fixed several places where gffbase 0.1 differed from gffutils, so these results changed:
+
+- `merge_all()` writes the merged features to the database and returns only those, and it honours `exclude_components`.
+- The thresholds in `merge_criteria.overlap_*_threshold` test whether a feature falls in a range. They used to compare
+  distances, so a different set of features merges.
+- `create_introns()` works per transcript. It used to pool the exons of every transcript of a gene.
+- Splice sites are 2 bp long, know their strand, and are typed `five_prime_cis_splice_site` or
+  `three_prime_cis_splice_site`.
+- `bed12()` writes no trailing comma, uses `thin_featuretype`, and marks a feature without a CDS as thick from end to end.
+- Reserved characters in attribute values are percent-encoded on output.
+- A coordinate that the file gives as `.` is `None`, where it used to be 0. `region()` skips such features.
 
 ### Command line
 
-`gffutils-cli` becomes `gffbase`, with the same argument names. Seven of its
-commands work there; eleven work here. See [the CLI reference](https://khchao.com/gffbase/content/cli.html) for
-the mapping, including the four upstream commands that raise on every
-invocation.
-
----
+`gffutils-cli` becomes `gffbase`, with the same argument names. Five of its commands work there; eleven work here. The
+[command line page](https://khchao.com/gffbase/content/cli.html) compares them.
 
 ## 7. Migration checklist
 
 - [ ] `pip install gffbase`
-- [ ] Replace `import gffutils` with `import gffbase as gffutils` (or
-      use the new name directly).
-- [ ] Re-ingest your annotations (`create_db`) — old `.sqlite` files
-      can still be read by legacy gffutils; they're not GFFBase
-      databases.
-- [ ] **Audit your code for `for x in ids: db.children(x, …)` loops
-      and convert them to `db.children_batched(ids, format='arrow')`.**
-      This is the only common change that requires user action.
-- [ ] If you have raw `db.execute(...)` SQL: use
-      `features_compat` / `relations_compat` views, or move attribute
-      filters onto the normalized `attributes` table.
-- [ ] Run your existing test suite. Everything else should be
-      identical.
+- [ ] Replace `import gffutils` with `import gffbase as gffutils`, or use the new name.
+- [ ] Build your databases again with `create_db`.
+- [ ] Close every database you open, or use `with`.
+- [ ] Replace loops over long lists of IDs with `children_batched`, `parents_batched` or `region_batched`.
+- [ ] Point raw SQL at `features_compat`, `relations_compat` and the `attributes` table.
+- [ ] Compare your script's output with section 6 at hand.
 
-If anything breaks, please open an issue at
-<https://github.com/Kuanhao-Chao/gffbase/issues> with a minimal
-reproducer.
+If something breaks, please [open an issue](https://github.com/Kuanhao-Chao/gffbase/issues) with a small example.

@@ -170,6 +170,8 @@ validation, which the default path does not run.
 Install
 -------
 
+.. docs-test: skip reason="installs from PyPI"
+
 .. code-block:: bash
 
    pip install gffbase

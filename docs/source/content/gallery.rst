@@ -3,23 +3,18 @@
 Analysis gallery
 ================
 
-Complete analyses, each one a real question with the code that answers it and
-the output it actually produces. Every Python block on this page runs in CI
-against the vendored ``tests/data/hierarchy.gff3`` fixture, so the numbers below
-are what the code prints — not what it printed once.
+Short analyses with their output. CI runs every example on this page. The
+:doc:`usage gallery <usage_gallery>` covers each method, and the
+:doc:`cookbooks <cookbooks>` work on whole-genome annotations.
 
-For per-method snippets see the :doc:`Usage gallery <usage_gallery>`; for
-corpus-specific workflows see the :doc:`Cookbooks <cookbooks>`.
-
-The setup every example below assumes:
+They all use a small file that ships with gffbase, one gene with two transcripts:
 
 .. code-block:: python
 
-   from gffbase import create_db
+   import gffbase
 
-   db = create_db(HIERARCHY_PATH, str(TMP / "gallery.duckdb"), force=True)
-
-----
+   source = gffbase.example_filename("hierarchy.gff3")
+   db = gffbase.create_db(source, "annotations.duckdb", force=True)
 
 .. _gallery--extract-splice-sites:
 
@@ -180,14 +175,19 @@ Restrict to a locus with ``limit=``, and get a dataframe instead:
 What is in an unfamiliar annotation?
 ------------------------------------
 
-Before any of the above, from the shell:
+``gffbase stats`` counts the features of each type, names the sequences and says
+how the database was built. Close the database first, so that another process can
+open it:
+
+.. code-block:: python
+
+   db.close()
 
 .. code-block:: bash
 
    gffbase stats annotations.duckdb
 
-Feature counts by type, sequence count and names, and how the database was
-built. See :doc:`Command line <cli>`.
+The :doc:`command line page <cli>` shows the output.
 
 ----
 

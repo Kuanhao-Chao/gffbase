@@ -26,6 +26,8 @@ time and cost memory. Measured with 0.3.0, MANE ingest took 15.8 to 16.1 s at
 
 To change it for every connection GFFBase opens, set ``GFFBASE_THREADS``:
 
+.. docs-test: skip reason="my_script.py stands for the reader's script"
+
 .. code-block:: bash
 
    GFFBASE_THREADS=4 python my_script.py

@@ -11,6 +11,8 @@ Installation
    SQL injection vulnerabilities and includes breaking changes; read the
    :doc:`migration guide <migration>` first.
 
+.. docs-test: skip reason="installs from PyPI"
+
 .. code-block:: bash
 
    pip install gffbase
@@ -115,6 +117,8 @@ no wheel.
 You need Rust 1.83 or later and `maturin <https://www.maturin.rs/>`__ 1.5 or
 later.
 
+.. docs-test: skip reason="clones and builds the repository"
+
 .. code-block:: bash
 
    git clone https://github.com/Kuanhao-Chao/gffbase
@@ -130,6 +134,8 @@ nothing about GFFBase.
 
 Confirm it worked:
 
+.. docs-test: skip reason="runs this test suite"
+
 .. code-block:: bash
 
    python -c "import gffbase; print(gffbase.native_available())"   # True
@@ -139,6 +145,8 @@ Confirm it worked:
 
    To run ``cargo test`` on macOS from a conda environment, put libpython on
    the library search path first; the Rust unit tests link against it:
+
+   .. docs-test: skip reason="runs cargo in a checkout"
 
    .. code-block:: bash
 
@@ -169,6 +177,17 @@ Supported versions
 
 A CI job installs exactly the DuckDB and PyArrow floors and runs the whole
 suite on them. CI also runs it on the newest DuckDB 1.5 and 2.x releases.
+
+.. _installation--compatibility-policy:
+
+Compatibility policy
+~~~~~~~~~~~~~~~~~~~~
+
+- Databases built by any earlier 0.x release keep opening.
+- The documented API changes incompatibly only in a minor release (0.4 to 0.5, say),
+  and only after a deprecation warning that has been in at least one minor release.
+- Support for a Python or DuckDB line ends only in a minor release.
+- Names that start with ``_`` are private and can change in any release.
 
 .. _installation--duckdb-2:
 

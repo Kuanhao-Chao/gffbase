@@ -3,10 +3,8 @@
 Troubleshooting
 ===============
 
-Organised by the error you are looking at. For "how does this work" questions,
-see the :doc:`FAQ <faq>`.
-
-----
+Problems by error message or symptom. The :doc:`FAQ <faq>` answers questions
+about how gffbase works.
 
 .. _troubleshooting--ingest:
 
@@ -18,101 +16,108 @@ Ingest
 ``DuplicateIDError: Duplicate ID cds-NP_...``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The file uses the **split-CDS convention**: several lines sharing one ``ID=``,
-describing one discontinuous feature. RefSeq and MANE both do this.
-
-``merge_strategy`` defaults to ``"error"`` — the same default ``gffutils`` uses, and
-it raises on these same files — because there are two defensible readings and
-picking one for you would give you a whole-genome answer you did not choose:
-
-.. docs-test: skip reason="illustrative: ``path`` stands for the reader's file"
+Several lines of the file share one ``ID``. RefSeq and MANE write a CDS that way,
+one line per exon. gffutils raises the same error, because the lines can be read
+as separate features or as one, and the answers differ. Say which you want:
 
 .. code-block:: python
 
-   create_db(path, "out.duckdb", merge_strategy="create_unique")  # renamed, gffutils-style
-   create_db(path, "out.duckdb", mode="strict")                   # one discontinuous feature
+   from pathlib import Path
+   from gffbase import create_db
 
-See :doc:`Compatibility & strict modes <modes>`.
+   Path("cds.gff3").write_text(
+       "chr1\tx\tCDS\t100\t200\t.\t+\t0\tID=cds1\n"
+       "chr1\tx\tCDS\t500\t580\t.\t+\t1\tID=cds1\n"
+   )
+
+   # Two features. The second is renamed, as gffutils does.
+   db = create_db("cds.gff3", ":memory:", merge_strategy="create_unique")
+   assert [f.id for f in db.all_features()] == ["cds1", "cds1_1"]
+
+   # One discontinuous feature with two segments.
+   db = create_db("cds.gff3", ":memory:", mode="strict")
+   assert [f.id for f in db.all_features()] == ["cds1"]
+
+:doc:`Compatibility & strict modes <modes>` compares the two readings.
 
 .. _troubleshooting--emptyinputerror-no-features-in:
 
 ``EmptyInputError: no features in ...``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The source yielded no feature lines at all: it is empty, holds only headers,
-comments or a FASTA section, or is not GFF3/GTF text (a binary file reads this
-way too). gffutils raises the same error. Check the path first. Since 0.2.1
-gzip is recognized by content, so a ``.bgz`` or extensionless gzip file is
-decompressed rather than read as binary; before that it silently produced an
-empty database.
+The file has no feature lines. It is empty, holds only headers, comments or a
+FASTA section, or isn't GFF3 or GTF text. gffutils raises the same error. Check
+the path first. Compressed files are recognized by their content, so a gzip file
+needs no ``.gz`` in its name.
 
-The same error with ``the transform rejected all N features`` means a
-``transform`` returned a false value for every record.
+``the transform rejected all N features`` means that your ``transform`` function
+returned a false value for every feature. It has to return the feature.
 
 .. _troubleshooting--gffformaterror-on-a-file-other-tools-read:
 
 ``GFFFormatError`` on a file other tools read
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-You are almost certainly applying the strict rules: ``create_db(mode="strict")``,
-or the low-level ``gffbase.parser.parse_gff``, whose default is
-``validation="ncbi", strict=True``. Real annotations break the spec routinely;
-``create_db``'s default ``mode="compat"`` and ``DataIterator`` (compat since
-0.2.1) record violations in ``warnings`` instead of raising, and
-``parse_gff(path, validation="gffutils", strict=False)`` does the same. The
-exception carries a pointer into the file:
-
-.. docs-test: skip reason="illustrative: names a file the reader supplies"
+The strict rules are on, through ``create_db(mode="strict")`` or
+``gffbase.parser.parse_gff``, which is strict by default. Many published
+annotations break the specification somewhere. The exception says where and how:
 
 .. code-block:: python
 
    import gffbase
 
+   Path("phase.gff3").write_text(
+       "chr1\tx\tgene\t1\t100\t.\t+\t.\tID=g1\n"
+       "chr1\tx\tCDS\t1\t90\t.\t+\t7\tID=c1;Parent=g1\n"
+   )
+
    try:
-       gffbase.create_db("annotation.gff3", "out.duckdb", mode="strict")
+       create_db("phase.gff3", ":memory:", mode="strict")
    except gffbase.GFFFormatError as exc:
        print(exc.line_no, exc.kind, exc.message)
 
-To audit rather than abort, keep the strict rules but downgrade the action:
+.. docs-test: skip reason="console output, not Python"
 
-.. docs-test: skip reason="illustrative: ``path`` stands for the reader's file"
+.. code-block:: text
+
+   2 InvalidPhase phase must be 0, 1, 2, or '.'; got "7"
+
+To list every violation instead of stopping at the first, apply the same rules
+with ``on_error="warn"``. Lines that break a rule are left out of the database:
 
 .. code-block:: python
 
-   db = create_db(path, "out.duckdb", validation="ncbi", on_error="warn")
+   db = create_db("phase.gff3", ":memory:", validation="ncbi", on_error="warn")
    for w in db.warnings:
        print(w["line_no"], w["kind"], w["message"])
+
+The default, ``mode="compat"``, keeps such lines, as gffutils does. For the
+parser, pass ``parse_gff(path, validation="gffutils", strict=False)``.
 
 .. _troubleshooting--ingest-used-a-lot-of-memory:
 
 Ingest used a lot of memory
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Two different costs get confused here, so take them apart.
+Ingest into a file reads the input as a stream, keeps DuckDB to 512 MB except in
+steps that need more, and uses at most 8 threads. It peaks at 1.0 GiB (MANE) to
+2.8 GiB (GENCODE GFF3) on the benchmark annotations; :doc:`tuning` has the table.
+If yours is much higher:
 
-**Ingest into a file is bounded by default** since 0.3.0: the parser streams
-its input, DuckDB runs under a 512 MB budget raised only for the step that
-needs more, and at most 8 threads are used. Peak RSS is 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3) on the
-benchmark corpora (:doc:`tuning` has the table). If yours is much higher, one
-of these is usually why:
+- The database may be in memory (``":memory:"``). It then holds every table
+  there, and the 512 MB limit doesn't apply.
+- You may have set ``pragmas={"memory_limit": ...}``, which replaces the limit, or
+  ``GFFBASE_THREADS``. Each thread adds buffers.
+- You may be validating exhaustively. ``validate(level="full", sample=None)`` reads
+  every stored attribute again and took 2.9 to 61.9 GB on the same annotations,
+  the figures in the performance tables. ``validate()`` and ``gffbase validate``
+  check a sample unless you ask for more.
 
-- The database is in memory (``":memory:"``). Its tables cannot be evicted,
-  so it holds everything, and the budget does not apply.
-- ``pragmas={"memory_limit": ...}`` or ``GFFBASE_THREADS`` is set. Your
-  limit replaces the budget, and each thread past eight adds buffers.
+gffutils writes to SQLite as it reads, and needs 107 to 190 MB.
 
-For comparison, ``gffutils`` -- which only ingests, writing through to SQLite
-on disk -- peaks at 107–190 MB on the published corpora.
+To set the number of DuckDB threads for a whole script:
 
-**Exhaustive validation** is what makes the published figures large: the numbers
-in the performance tables span 2.9–61.9 GB because those runs call
-``validate(level="full", sample=None)``, which re-reads every stored attribute.
-**No default path does that** — ``validate_db`` defaults to ``sample=200`` and
-the CLI never overrides it. If you asked for exhaustive validation on a
-six-million-feature annotation, budget tens of gigabytes; otherwise you will not
-see these numbers.
-
-To set DuckDB's threads for a whole script (the default is at most 8):
+.. docs-test: skip reason="your_script.py stands for the reader's script"
 
 .. code-block:: bash
 
@@ -123,19 +128,10 @@ To set DuckDB's threads for a whole script (the default is at most 8):
 The ingest died and left a file behind
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-It should not have. Ingest is atomic: GFFBase writes to
-``<dbfn>.gffbase-building.<pid>`` and only renames on success, so a failed run
-leaves the original untouched and the scratch file is removed, together with
-any spill directory DuckDB created beside it (``<scratch>.tmp/``; before 0.2.1
-that directory was left behind). If you find a ``.gffbase-building.*`` file or
-directory, the process was killed hard (``SIGKILL``, power loss) and it is safe
-to delete.
-
-Note that atomicity relies on ``os.replace`` being atomic, which holds **within
-one filesystem**. If ``dbfn`` is on a different mount than its temporary
-neighbour, the guarantee is weaker.
-
-----
+gffbase builds the database in ``<dbfn>.gffbase-building.<pid>`` and renames it at
+the end. If ingest fails, the old database is untouched and the unfinished file is
+deleted. A ``.gffbase-building.*`` file or folder that is still there comes from a
+process that was killed or lost power, and you can delete it.
 
 .. _troubleshooting--querying:
 
@@ -147,12 +143,12 @@ Querying
 ``region()`` returns nothing, but the feature is there
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Check the seqid spelling. ``chr1``, ``1`` and ``NC_000001.11`` are three different
-sequences as far as the database is concerned — GENCODE uses ``chr1``, Ensembl
-uses ``1``, RefSeq uses ``NC_000001.11``.
+Check how the file spells its sequence names. GENCODE writes ``chr1``, Ensembl
+``1`` and RefSeq ``NC_000001.11``, and gffbase doesn't translate between them:
 
 .. code-block:: python
 
+   db = create_db(gffbase.example_filename("hierarchy.gff3"), ":memory:")
    print(sorted(db.seqids())[:5])
 
 .. _troubleshooting--children-returns-nothing-for-a-feature-that-has-children:
@@ -160,51 +156,57 @@ uses ``1``, RefSeq uses ``NC_000001.11``.
 ``children()`` returns nothing for a feature that has children
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Either the file has no ``Parent=`` edges to build the hierarchy from, or you are
-asking for the wrong level. ``level=1`` is direct children only:
+With ``level=1`` you get direct children only. The exons of a gene are at level 2,
+below its transcripts:
 
 .. code-block:: python
 
-   list(db.children("gene1", level=None))     # everything below, any depth
+   assert list(db.children("g1", featuretype="exon", level=1)) == []
+   print([exon.id for exon in db.children("g1", featuretype="exon")])   # any depth
 
-For GTF input, missing ``gene`` and ``transcript`` rows can be synthesized from
-``gene_id`` / ``transcript_id`` attributes. Many modern GTFs—including GENCODE
-v49—already contain explicit parent rows; disable inference when you want to
-preserve exactly that supplied hierarchy. If parent rows and identifying
-attributes are both absent, there is nothing to connect or synthesize.
+If there are none at any level, the file doesn't connect the features. GFF3 does
+it with ``Parent``. GTF does it with ``gene_id`` and ``transcript_id``, and gffbase
+adds missing gene and transcript rows from them unless you pass
+``disable_infer_genes=True`` or ``disable_infer_transcripts=True``.
 
 .. _troubleshooting--iterating-is-slower-than-gffutils:
 
 Iterating is slower than ``gffutils``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For a **loop over many IDs**, yes, and this is inherent rather than a bug —
-DuckDB pays vectorization startup per call, which an OLTP engine like SQLite
-does not. Use the batched APIs:
-
-.. docs-test: skip reason="illustrative: contains an elided fragment"
+A loop over your own list of IDs runs one DuckDB query per ID, and each has a fixed
+cost that SQLite doesn't have. Ask for all of them at once:
 
 .. code-block:: python
 
-   # slow
-   for tid in transcript_ids:
-       for exon in db.children(tid, featuretype="exon"):
-           ...
+   transcript_ids = ["t1", "t2"]
 
-   # fast: one query, no Python Feature objects
-   exons = db.children_batched(transcript_ids, featuretype="exon", format="arrow")
+   for tid in transcript_ids:                                     # a query each
+       exons = list(db.children(tid, featuretype="exon"))
+
+   exons = db.children_batched(transcript_ids, featuretype="exon")   # one query
+
+:doc:`Tuning <tuning>` has more on this.
 
 .. _troubleshooting--my-iteration-stopped-early:
 
-My iteration stopped early
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+A result from ``execute()`` stopped early
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Something else queried the same connection while the iteration was still
-streaming. A DuckDB connection holds one result set at a time. Materialize
-first, or use a second handle — see
-:doc:`Connections & concurrency <connections>`.
+A DuckDB connection holds one ``execute()`` result at a time. If you read part of
+it and then call anything else on the same database, the rest is gone and no error
+is raised. Read the result to the end first, or run it on a cursor of its own:
 
-----
+.. code-block:: python
+
+   result = db.conn.cursor().execute("SELECT id FROM features ORDER BY id")
+   first = result.fetchmany(2)
+   gene = db["g1"]                       # does not disturb the cursor
+   rest = result.fetchall()
+   assert len(first) + len(rest) == db.count_features_of_type()
+
+Loops over ``all_features()``, ``children()`` and the other methods that return
+features have their own cursors, and you can nest them freely.
 
 .. _troubleshooting--databases-and-files:
 
@@ -216,57 +218,59 @@ Databases and files
 ``IOException: Could not set lock on file``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Another connection holds the database. Either another process has it open, or
-an earlier handle in this process was never closed. Use ``with``, or call
-``close()``. For concurrent readers, open with ``read_only=True``.
+Another process has the database open. The message names it. A handle that can
+write shuts out every other process, readers included, until it is closed. Handles
+opened with ``FeatureDB(path, read_only=True)`` share the file, so if every process
+only reads, open it that way in all of them.
+
+``Can't open a connection to same database file with a different configuration`` is
+the same problem inside one process: an earlier handle is still open, one of the
+two read-only and the other not. Close databases with ``with`` or ``close()``.
 
 .. _troubleshooting--closeddatabaseerror:
 
 ``ClosedDatabaseError``
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-The handle was closed — usually by leaving a ``with`` block earlier than
-intended. Open a new one.
+The database was closed, often because the ``with`` block that opened it ended.
+Open it again with ``FeatureDB(path)``.
 
 .. _troubleshooting--schemaversionerror:
 
 ``SchemaVersionError``
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Either the database was written by a **newer** GFFBase than the one reading it
-(upgrade GFFBase), or it is a schema-v1 database opened with
-``upgrade="error"`` or ``read_only=True``. Migrate it once:
+The message says which of these it is:
 
-.. code-block:: bash
-
-   gffbase migrate old.duckdb
+- A newer gffbase wrote the database. Upgrade gffbase.
+- gffbase 0.1 wrote it, and you passed ``upgrade="error"``. Leave that out, and
+  ``FeatureDB(path)`` upgrades the file; or run ``gffbase migrate`` on it once.
+- It is a SQLite file, such as gffutils writes. Build a gffbase database from the
+  annotation file with ``create_db``.
+- It is a DuckDB file that gffbase didn't write.
 
 .. _troubleshooting--has-gffbase-tables-but-no-metadata-at-all:
 
 ``... has gffbase tables but no metadata at all``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An ingest that failed part-way, or a truncated file. Rebuild it with
-``create_db(..., force=True)``. GFFBase refuses to open it rather than handing
-back an empty database that reports itself as complete.
+The file is an incomplete database, from an ingest that stopped part of the way or
+a copy that was cut short. gffbase refuses it because it would look like an empty
+database. Build it again with ``create_db(..., force=True)``.
 
 .. _troubleshooting--the-database-is-larger-than-expected:
 
 The database is larger than expected
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A database built by 0.3.0 is 0.61× to 0.89× the size of ``gffutils``' SQLite file
-across the benchmark corpora, although it also stores a materialized transitive
-closure, a long-form attributes table and an R-tree. If yours is much larger:
+A database built by 0.3.0 is 0.61× to 0.89× the size of the one gffutils builds from
+the same benchmark annotation. If yours is much larger:
 
-- It was built by 0.2, which kept multi-column indexes DuckDB never used; the
-  same file ingested by 0.3.0 is about half the size. Rebuild it with
+- gffbase 0.2 may have built it, with indexes that DuckDB never used. The same file
+  takes about half the space since 0.3.0. Build it again with
   ``create_db(..., force=True)``.
-- It has been updated many times. DuckDB reuses the blocks that deleted or
-  replaced rows free, but never shrinks the file; rebuilding it returns the
-  space.
-
-----
+- It may have had many updates. DuckDB reuses the space of deleted rows but never
+  shrinks the file. Building it again does.
 
 .. _troubleshooting--environment:
 
@@ -278,9 +282,8 @@ Environment
 ``this version of Cargo does not understand this lock file``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Building from source with a Rust older than 1.78. gffbase requires **Rust
-≥ 1.83**, but this failure happens before Cargo reads the ``rust-version``
-field, so the message names neither gffbase nor the version you need:
+You are building gffbase from source with a Rust older than 1.78. gffbase needs
+Rust 1.83 or newer, but Cargo stops at the lock file before it reads that:
 
 .. code-block:: text
 
@@ -289,59 +292,59 @@ field, so the message names neither gffbase nor the version you need:
    does not understand this lock file
    💥 maturin failed
 
-Check what ``pip`` will actually use, which is not always what ``cargo
---version`` reports in your working directory — a rustup directory override
-applies only inside the directory it names, and building an unpacked sdist
-happens outside it:
+``pip`` builds in a temporary folder, so a toolchain that ``rustup`` pins to your
+own folder doesn't apply there. Name it in the environment:
+
+.. docs-test: skip reason="changes the Rust toolchain and builds"
 
 .. code-block:: bash
 
-   cargo --version                 # in the directory you are building in
-   rustup toolchain install 1.83   # if it is older than 1.83
+   rustup toolchain install 1.83
    RUSTUP_TOOLCHAIN=1.83 pip install gffbase
 
-Installing a wheel needs no Rust at all; this only affects source builds.
+Installing a wheel needs no Rust.
 
 .. _troubleshooting--native_available-returns-false:
 
 ``native_available()`` returns ``False``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Rust extension did not load, so the pure-Python fallback parser is running.
-Results are identical; throughput is not. On a platform with wheels this means
-the install went wrong — try ``pip install --force-reinstall gffbase``. From a
-source checkout, run ``maturin develop --release --manifest-path rust/Cargo.toml``.
+The Rust parser didn't load, and a slower Python parser with the same results is
+running in its place. On a platform that has wheels, install again with ``pip
+install --force-reinstall gffbase``. In a source checkout, run ``maturin develop
+--release --manifest-path rust/Cargo.toml``.
 
 .. _troubleshooting--spatial-queries-are-slower-than-the-published-numbers:
 
 Spatial queries are slower than the published numbers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Check which index the database is using:
+``gffbase stats annotations.duckdb`` says which index the database has. ``index
+R-tree`` is the fast one. ``index none`` means that DuckDB couldn't download its
+``spatial`` extension when the database was built, usually because the machine had
+no network, and that ``region()`` scans the features. The answers are the same.
 
-.. code-block:: python
+Install the extension while you have a network, then build the database again:
 
-   db._rtree_built     # False → B-tree fallback
+.. docs-test: skip reason="downloads DuckDB's spatial extension"
 
-DuckDB downloads its ``spatial`` extension on first use. On a machine without
-network egress that fails and GFFBase falls back to a multi-column B-tree —
-correct answers, lower throughput. Nothing is raised, because the fallback is
-not an error.
+.. code-block:: bash
+
+   python -c "import duckdb; duckdb.connect().execute('INSTALL spatial')"
 
 .. _troubleshooting--importerror-mentioning-polars-pandas-pyfaidx-pybedtools:
 
 ``ImportError`` mentioning polars / pandas / pyfaidx / pybedtools
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An optional integration whose extra is not installed. The message names the
-exact command:
+The package is optional and isn't installed. The message gives the command for it,
+such as:
+
+.. docs-test: skip reason="installs from PyPI"
 
 .. code-block:: bash
 
-   pip install gffbase[polars]
-   pip install gffbase[all]
-
-----
+   pip install "gffbase[polars]"
 
 .. _troubleshooting--compatibility:
 
@@ -350,29 +353,22 @@ Compatibility
 
 .. _troubleshooting--is-it-really-a-drop-in-replacement-for-gffutils:
 
-Is it really a drop-in replacement for ``gffutils``?
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A script gives different results than with ``gffutils``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For the large majority of code, yes — ``import gffbase as gffutils`` and
-carry on. The differences that remain are declared and tested in
-``tests/parity/deviations.toml``, and the one behavioural gotcha (row-by-row
-loops) is covered in the :doc:`Migration guide <migration>`.
+:ref:`Section 6 of the migration guide <migration--6-things-that-changed-small-list>`
+lists the known differences. If yours isn't there, please `open an issue
+<https://github.com/Kuanhao-Chao/gffbase/issues>`__.
 
 .. _troubleshooting--can-i-hand-the-database-to-a-tool-that-expects-gffutils:
 
-Can I hand the database to a tool that expects ``gffutils``?
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A tool needs a ``gffutils`` database
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Yes. Export a real SQLite database that ``gffutils`` itself can open:
+Export one. ``gffutils.FeatureDB`` opens the result:
 
 .. code-block:: python
 
    from gffbase import export_sqlite
-   export_sqlite(db.conn, "legacy.db")   # a connection, not the FeatureDB
 
-.. _troubleshooting--which-python-versions-are-supported:
-
-Which Python versions are supported?
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-3.11 through 3.15, one abi3 wheel per platform.
+   export_sqlite(db.conn, "legacy.db")

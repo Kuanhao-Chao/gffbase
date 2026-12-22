@@ -157,10 +157,12 @@ Every write raises ``ReadOnlyError``: ``update()``, ``delete()``,
 Schema upgrades are disabled
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Opening a schema v1 database normally migrates it in place. Migration rewrites
-tables, so under ``read_only=True`` the default ``upgrade="auto"`` becomes
-``"never"``, and the database opens in v1 compatibility mode instead. Migrate
-it once, up front, with a writable handle:
+Opening a database that gffbase 0.1 wrote (schema v1) normally upgrades it in
+place, which writes to the file. Under ``read_only=True`` the default
+``upgrade="auto"`` becomes ``"never"``, and the database opens in v1 compatibility
+mode. To upgrade it, run this once:
+
+.. docs-test: skip reason="needs a database gffbase 0.1 wrote"
 
 .. code-block:: bash
 

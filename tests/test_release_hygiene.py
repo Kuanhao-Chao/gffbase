@@ -666,8 +666,8 @@ def test_the_disk_and_rss_ranges_in_prose_match_the_measurements():
     gffbase_rss = [c["gffbase"]["peak_rss_mb"] / 1024 for c in corpora]
 
     ratio_claim = f"{min(ratios):.2f}× to {max(ratios):.2f}×"
-    rss_claim = f"{min(legacy_rss):.0f}–{max(legacy_rss):.0f} MB"
-    gb_claim = f"{min(gffbase_rss):.1f}–{max(gffbase_rss):.1f} GB"
+    rss_claim = f"{min(legacy_rss):.0f} to {max(legacy_rss):.0f} MB"
+    gb_claim = f"{min(gffbase_rss):.1f} to {max(gffbase_rss):.1f} GB"
 
     expected = {
         "docs/source/content/faq.rst": [ratio_claim],
