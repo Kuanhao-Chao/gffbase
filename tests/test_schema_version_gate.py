@@ -34,6 +34,7 @@ import logging
 import duckdb
 import pytest
 from gffbase import FeatureDB, SchemaVersionError, create_db
+from gffbase.migrate import migrate_v1_to_v2
 
 SRC = """##gff-version 3
 chr1\trs\tgene\t1\t900\t.\t+\t.\tID=g1
@@ -272,3 +273,52 @@ def test_schema_version_error_is_a_value_error(v2_path):
     """Callers written against the pre-gate API catch `ValueError`; the new
     exception must not slip past them."""
     assert issubclass(SchemaVersionError, ValueError)
+
+
+def _gffutils_file(tmp_path):
+    from gffbase import export_sqlite
+
+    db = create_db(SRC, ":memory:", from_string=True)
+    legacy = tmp_path / "gffutils.db"
+    export_sqlite(db.conn, str(legacy))
+    db.close()
+    return legacy
+
+
+@pytest.mark.parametrize(
+    "open_it",
+    [
+        lambda path: FeatureDB(path),
+        lambda path: FeatureDB(path, read_only=True),
+        lambda path: FeatureDB(path, upgrade="never"),
+        lambda path: migrate_v1_to_v2(path),
+    ],
+    ids=["open", "read-only", "no-upgrade", "migrate"],
+)
+def test_a_gffutils_database_is_refused_and_left_alone(tmp_path, open_it):
+    """DuckDB opens a SQLite file through its sqlite extension, and gffutils'
+    tables include a `features` and a `meta`. So the file passed for a schema
+    v1 database: opening it started the in-place upgrade on the caller's
+    gffutils file, rolled that back when it failed, and then stopped on an
+    internal query: `Referenced column "seq" not found`."""
+    legacy = _gffutils_file(tmp_path)
+    before = legacy.read_bytes()
+
+    with pytest.raises(SchemaVersionError, match="is a SQLite database") as caught:
+        open_it(str(legacy))
+
+    assert "create_db" in str(caught.value)
+    assert str(legacy) in str(caught.value)
+    assert legacy.read_bytes() == before
+
+
+def test_a_connection_to_a_gffutils_database_is_refused_too(tmp_path):
+    con = duckdb.connect(str(_gffutils_file(tmp_path)))
+    try:
+        with pytest.raises(SchemaVersionError, match="is a SQLite database"):
+            FeatureDB(con)
+        assert con.execute("SELECT count(*) FROM features").fetchall()[0][0] > 0, (
+            "a refused connection is still the caller's, open"
+        )
+    finally:
+        con.close()

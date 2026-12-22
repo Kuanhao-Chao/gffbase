@@ -48,6 +48,7 @@ from gffbase._dbutil import (
     connect,
     default_threads,
     fetch_one,
+    refuse_sqlite,
     register,
     scalar,
     scalar_or,
@@ -485,6 +486,7 @@ class FeatureDB:
         # `with create_db(...) as db:` would leak the handle it was written to
         # release. `_own_conn` lets `create_db` transfer ownership explicitly
         # rather than making the rule depend on which branch ran.
+        threads: int | None = None
         if isinstance(dbfn, duckdb.DuckDBPyConnection):
             self.conn = dbfn
             self.dbfn = ":existing-connection:"
@@ -532,11 +534,11 @@ class FeatureDB:
                     f"no such database: {self.dbfn}. read_only=True cannot create one; "
                     "build it with create_db() first."
                 )
-            self.conn = connect(self.dbfn, read_only=self._read_only)
-            self._owns_conn = True if _own_conn is None else bool(_own_conn)
             # A connection this handle opened gets gffbase's thread default,
             # as an ingest's does; one the caller passed in keeps theirs.
-            self.conn.execute(f"PRAGMA threads = {default_threads()}")
+            threads = default_threads()
+            self.conn = connect(self.dbfn, read_only=self._read_only)
+            self._owns_conn = True if _own_conn is None else bool(_own_conn)
             if not existed:
                 # Undo the file DuckDB just made, so a mistyped path does not
                 # litter the working directory with empty databases.
@@ -560,6 +562,21 @@ class FeatureDB:
                 f"dbfn must be a path, DuckDB connection, or (con, stats) tuple; got {type(dbfn)!r}"
             )
 
+        try:
+            self._load(pragmas, threads)
+        except BaseException:
+            # The traceback keeps this half-made handle alive for as long as
+            # anything holds the exception, a notebook showing it included.
+            # Left open, its connection would keep the file locked against
+            # the very fix the message asks for.
+            self.close()
+            raise
+
+    def _load(self, pragmas: dict | None, threads: int | None) -> None:
+        """Check the database `conn` is on, and read what the handle needs."""
+        refuse_sqlite(self.conn, self.dbfn)
+        if threads is not None:
+            self.conn.execute(f"PRAGMA threads = {threads}")
         if pragmas:
             self.set_pragmas(pragmas)
 
@@ -667,9 +684,7 @@ class FeatureDB:
         if raw is None and not self._has_gffbase_tables():
             raise SchemaVersionError(
                 f"{self.dbfn} is not a gffbase database: it has none of the expected "
-                "tables. If you meant to create one, use create_db(source, dbfn); if "
-                "this is a gffutils SQLite database, gffbase cannot open it directly "
-                "(build a new one from the same GFF/GTF source)."
+                "tables. If you meant to create one, use create_db(source, dbfn)."
             )
 
         if raw is None and self._looks_unfinished():
@@ -719,8 +734,8 @@ class FeatureDB:
         Opening something that is not a gffbase database used to fail with
         `CatalogException: Table with name directives does not exist!` from
         whichever query ran first -- an internal error naming an internal
-        table, for the very ordinary mistakes of mistyping a filename or
-        pointing at a gffutils SQLite file.
+        table, for the very ordinary mistake of mistyping a filename. (A
+        gffutils SQLite file has both tables; `refuse_sqlite` catches it.)
         """
         try:
             rows = self.conn.execute(

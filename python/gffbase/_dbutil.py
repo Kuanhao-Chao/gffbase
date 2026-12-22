@@ -357,6 +357,30 @@ def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
         ) from exc
 
 
+def refuse_sqlite(con: duckdb.DuckDBPyConnection, name: str) -> None:
+    """Raise `SchemaVersionError` when `con`'s database is a SQLite file.
+
+    DuckDB opens one through its sqlite extension, and gffutils' tables include
+    a `features` and a `meta`, so to every check after this one a gffutils
+    database looks like a gffbase database from before versions were recorded:
+    one to upgrade in place. Call it before anything that may write.
+    """
+    kind = scalar_or(
+        con,
+        "SELECT type FROM duckdb_databases() WHERE database_name = current_database()",
+        None,
+    )
+    if kind != "sqlite":
+        return
+    from gffbase.exceptions import SchemaVersionError
+
+    raise SchemaVersionError(
+        f"{name} is a SQLite database, such as gffutils writes, and gffbase opens only "
+        "its own DuckDB files. Nothing in it was changed. Build a gffbase database from "
+        "the annotation file it came from: create_db(source, dbfn)."
+    )
+
+
 #: DuckDB releases gffbase must not be used with, and why.
 _KNOWN_BAD_DUCKDB = {
     "2.0.0": (

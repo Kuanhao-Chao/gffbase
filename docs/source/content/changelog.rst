@@ -152,6 +152,20 @@ Fixed
   strict database's ``update()`` validates before it commits, it refused every
   update after that. ``delete()`` now removes those records with the feature.
 
+- **Opening a gffutils database started an upgrade on it.** DuckDB can open
+  SQLite files, and gffutils' tables include a ``features`` and a ``meta``, so
+  ``FeatureDB("gffutils.db")`` and ``gffbase migrate`` took one for a gffbase
+  database of the first schema version and began upgrading it in place. The
+  upgrade failed and was rolled back, and the caller saw ``Referenced column
+  "seq" not found``. Both now say that the file is a SQLite database before
+  anything is written, and how to build a gffbase database instead.
+
+- **A database that** ``FeatureDB`` **refused to open stayed locked.** When
+  opening failed, on a newer schema version for example, the connection stayed
+  open for as long as anything held the exception, as a notebook does, and no
+  other process could open the file. The connection is now closed before the
+  error is raised. One you opened yourself is still yours to close.
+
 - ``delete()``, ``add_relations()`` **and** ``_insert()`` **could stop part-way.** Each
   runs several statements, one at a time, so a failure part-way, such as an
   interrupt during the closure rebuild, left some of them applied: features

@@ -39,7 +39,13 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from gffbase import ClosedDatabaseError, FeatureDB, ReadOnlyError, create_db
+from gffbase import (
+    ClosedDatabaseError,
+    FeatureDB,
+    ReadOnlyError,
+    SchemaVersionError,
+    create_db,
+)
 
 SRC = """##gff-version 3
 chr1\trs\tgene\t1\t1000\t.\t+\t.\tID=g
@@ -106,6 +112,41 @@ def test_close_releases_the_cross_process_file_lock(dbpath):
 
     rc, err = _try_open_in_a_subprocess(dbpath)
     assert rc == 0, f"close() did not release the lock: {err}"
+
+
+def test_a_database_that_is_refused_is_not_kept_open(dbpath):
+    """The exception's traceback keeps the half-made handle alive, for as long
+    as a notebook shows it. Its connection stayed open with it, so the file
+    stayed locked and the fix the message asks for could not be run."""
+    con = duckdb.connect(str(dbpath))
+    con.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    con.close()
+
+    with pytest.raises(SchemaVersionError) as caught:
+        FeatureDB(dbpath)
+
+    # DuckDB shares one instance per file in a process, and refuses a second
+    # connection with another configuration while the first is open.
+    duckdb.connect(str(dbpath), read_only=True).close()
+    assert caught.value.__traceback__ is not None, "the handle must still be reachable"
+
+
+@pytest.mark.parametrize("threads", ["many", "0"], ids=["not a number", "refused by DuckDB"])
+def test_a_bad_thread_count_leaves_the_database_closed(dbpath, monkeypatch, threads):
+    monkeypatch.setenv("GFFBASE_THREADS", threads)
+    with pytest.raises((ValueError, duckdb.Error)) as caught:
+        FeatureDB(dbpath)
+    duckdb.connect(str(dbpath), read_only=True).close()
+    assert caught.value.__traceback__ is not None
+
+
+def test_a_refused_connection_stays_open_for_the_caller(dbpath):
+    con = duckdb.connect(str(dbpath))
+    con.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    with pytest.raises(SchemaVersionError):
+        FeatureDB(con)
+    assert con.execute("SELECT 1").fetchall() == [(1,)]
+    con.close()
 
 
 @pytest.mark.parametrize(

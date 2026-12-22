@@ -45,7 +45,14 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from gffbase._dbutil import CATALOG_SCOPE, connect, in_transaction, scalar, scalar_or
+from gffbase._dbutil import (
+    CATALOG_SCOPE,
+    connect,
+    in_transaction,
+    refuse_sqlite,
+    scalar,
+    scalar_or,
+)
 from gffbase.exceptions import SchemaVersionError
 from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW, build_closure
 
@@ -175,6 +182,7 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
             owned = True
 
     try:
+        refuse_sqlite(con, "this connection" if con is target else str(target))
         found = _read_version(con)
         current = found if found is not None else "1"
 
