@@ -57,7 +57,7 @@ The two modes are presets of the pair:
    * - ``strict``
      - ``ncbi``
      - ``raise``
-     - The full GFF3 specification. A line that breaks it stops the ingest with a ``GFFFormatError`` naming the line.
+     - The rules under :ref:`modes--what-the-parser-enforces`. A line that breaks one stops the ingest with a ``GFFFormatError`` naming the line.
 
 You can set the two directly when neither preset fits. Here is a file that
 breaks the specification: its CDS has no phase, which GFF3 requires.
@@ -207,22 +207,40 @@ The children's attributes are not rewritten; the edges, and a record in
 What the parser enforces
 ------------------------
 
-Nine rules from the NCBI GFF3 specification, applied the same way by the Rust
-parser and the pure-Python fallback:
+The Rust parser and the pure-Python fallback check the same rules. ``kind`` is
+the name a broken rule has in ``warnings`` and in ``GFFFormatError``:
 
-- the column count, and no empty required column
-- ``start`` and ``end`` are integers or ``.``, and ``start <= end``
-- ``strand`` is one of ``+``, ``-``, ``.``, ``?``
-- ``phase`` is ``0``, ``1``, ``2`` or ``.``, and a CDS must have one
-- ``score`` is a number or ``.``
-- no unescaped tab, newline, ``;`` or ``=`` inside an attribute value
-- attribute pairs are well-formed ``key=value``
-- no whitespace in ``seqid`` or ``featuretype``
-- percent-encoding decodes
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - ``kind``
+     - The rule
+   * - ``TooFewFields``, ``TooManyFields``
+     - A line has nine columns, separated by tabs.
+   * - ``EmptySeqid``, ``EmptyFeaturetype``
+     - Columns 1 and 3 have a value.
+   * - ``InvalidFeaturetype``
+     - Column 3 has no whitespace.
+   * - ``InvalidCoordinate``
+     - ``start`` and ``end`` are whole numbers from 1, and ``start`` is not past ``end``. A ``.`` breaks this rule.
+   * - ``InvalidScore``
+     - ``score`` is a finite number, ``.`` or empty.
+   * - ``InvalidStrand``
+     - ``strand`` is ``+``, ``-``, ``?`` or ``.``.
+   * - ``InvalidPhase``
+     - ``phase`` is ``0``, ``1``, ``2`` or ``.``, and a CDS has a number.
+   * - ``InvalidAttribute``
+     - GFF3: column 9 is ``key=value`` pairs with ``;`` between them, no empty pair, and valid ``%`` escapes. GTF: each key has a value, in quotes if it holds a space.
+   * - ``ReadError``
+     - The file could be read to its end. This one is raised whatever the settings.
+
+Some errors pass both settings, among them an unescaped space in ``seqid`` and
+an unescaped ``=`` inside an attribute value.
 
 Under ``validation="ncbi"`` a line that breaks a rule is rejected; under
-``"gffutils"`` it is kept and annotated. Either way the error carries
-``line_no``, ``kind`` and ``message``, which point into the file:
+``"gffutils"`` it is kept and a warning recorded. Either way you get the line
+number, the ``kind`` and a message:
 
 .. code-block:: python
 

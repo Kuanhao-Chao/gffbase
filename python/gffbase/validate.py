@@ -831,8 +831,10 @@ def validate_db(
     """Check a database's structural invariants.
 
     `level="fast"` runs every check that is a fixed number of aggregate scans.
-    `level="full"` adds INV-12, which re-parses stored attribute blobs for
-    `sample` features and is the only check whose cost grows with the corpus.
+    `level="full"` adds two: "INV-11 exact" walks `edges` again and compares
+    the result with the stored closure, and INV-12 parses the stored column 9
+    of `sample` features again (every feature when `sample` is None) and
+    compares it with the attribute rows.
 
     Checks that depend on structures a database does not have -- a v1 shim has
     no `segments` -- are recorded as skipped rather than silently passing, so a

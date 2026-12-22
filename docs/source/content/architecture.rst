@@ -3,177 +3,159 @@
 Architecture
 ============
 
-This page is the maintainer map for GFFBase 0.3. It describes which layer owns
-each invariant and where a change must be tested. The public API is Python, the
-parser has native and fallback implementations, and DuckDB is the durable
-source of truth after ingest.
+This page is for people who change GFFBase: which part is responsible for what, and what to test
+when you touch it. The API is Python, the parser exists in Rust and in Python, and the data is a
+DuckDB file.
 
 .. _architecture--end-to-end-data-flow:
 
-End-to-end data flow
---------------------
+From file to query
+------------------
 
 .. code-block:: text
 
-   GFF3/GTF path or bytes
+   GFF3 or GTF file, or text
            │
            ▼
-   parser.py ── native PyO3 parser or pure-Python fallback
-           │       ParsedFeature + directives + dialect + diagnostics
+   parser.py     Rust parser (gffbase._native) or Python parser (_pyfallback)
+           │     records, directives, dialect, warnings
            ▼
-   ingest.py ── bounded Python/Arrow batches
+   ingest.py     batches of Arrow columns
            │
-           ├── raw rows and attributes
-           ├── duplicate / multipart resolution
-           ├── optional GTF parent synthesis
-           ├── direct edges and transitive closure
-           └── R-tree when spatial is available, B-tree otherwise
+           ├── rows and attributes
+           ├── repeated IDs, features that span several lines
+           ├── genes and transcripts that a GTF only implies
+           ├── parent links, and the closure of all ancestors
+           └── indexes, with an R-tree if the spatial extension loads
            ▼
-   DuckDB schema v2
+   DuckDB file, schema version 2
            │
            ▼
-   FeatureDB ── scalar iterators, batched Arrow/data-frame APIs,
-                mutation, validation, migration, and export
-
-Input is decoded as a stream: neither parser holds the whole file, plain or
-gzip, before it returns records (see :ref:`architecture--parsing`), and Arrow
-batching bounds the Python-to-DuckDB handoff, so input decoding no longer sets
-peak ingest memory.
+   interface.py  FeatureDB: queries one at a time or in batches,
+                 update and delete, validation, migration, export
 
 .. _architecture--layer-responsibilities:
 
-Layer responsibilities
-----------------------
+What each part does
+-------------------
 
 .. _architecture--parsing:
 
 Parsing
 ~~~~~~~
 
-``parser.py`` selects ``gffbase._native`` when its compiled version matches the
-Python package and otherwise uses ``_pyfallback``. Both engines must return the
-same records, warnings, directives, and failures for the same profile.
+``parser.py`` uses the compiled ``gffbase._native`` when its version matches the package and
+``_pyfallback`` when it does not. For the same input and settings, both must return the same
+records, warnings and directives, and fail in the same way.
 
-Both stream their input: the Rust engine through a window of about 1 MiB
-refilled as lines are consumed, the fallback a line at a time. gzip is
-recognized by content, a one-file tar archive is read as the file it holds, and
-a truncated or corrupt stream ends in the same ``ReadError`` in both.
+Neither parser loads the whole file. The Rust parser reads through a window of about 1 MiB and the
+Python one goes line by line, for plain and gzip input alike. gzip is recognized by content, a tar
+archive holding one file is read as that file, and a truncated or corrupt stream raises the same
+``ReadError`` in both.
 
-``validation="gffutils"`` is the compatibility profile used by
-``create_db(mode="compat")``. It preserves permissive legacy input handling and
-attaches diagnostics. ``validation="ncbi"`` is the formal profile: malformed
-rows fail at the source line rather than being repaired during ingest.
+``validation="gffutils"``, which ``create_db`` uses unless told otherwise, keeps lines that break the
+GFF3 rules and records a warning. ``validation="ncbi"`` rejects them. :doc:`modes` lists the rules.
 
 .. _architecture--ingest-and-identity:
 
-Ingest and identity
-~~~~~~~~~~~~~~~~~~~
+Ingest and IDs
+~~~~~~~~~~~~~~
 
-``ingest.py`` is the transaction boundary. It writes Arrow batches, resolves raw
-identifiers, materializes multipart features, derives relationships, and only
-commits after final indexes and metadata exist. A failure must leave neither a
-partially usable database nor an orphan temporary file.
+``ingest.py`` builds the database in one go. It writes the rows, settles the IDs, joins lines that
+belong to one feature, works out the parent links and commits once the indexes and metadata exist.
+If any step fails, it leaves neither a half-built database nor a temporary file.
 
-With the Rust engine the per-record work -- id resolution, the duplicate
-strategies, batching -- happens in ``IngestProducer`` (``rust/src/producer.rs``),
-which hands each batch of two DuckDB row groups to pyarrow as column buffers
-without a copy. A ``transform``, a callable ``id_spec`` or the pure-Python engine
-takes the Python loop in ``_build_database`` instead; it is also the oracle the
-producer is tested against. Ingest into a file runs under a DuckDB memory budget
-(``_MemoryBudget``) that retries a step with more memory rather than fail, and
-checkpoints at step boundaries.
+With the Rust parser, the work on each record (choosing its ID, applying the duplicate strategy,
+filling the batch) happens in ``IngestProducer`` (``rust/src/producer.rs``). It hands over batches of
+two DuckDB row groups, which pyarrow reads without a copy. The Python loop in ``_build_database``
+does the same work when there is a ``transform`` or a callable ``id_spec``, or when the Python parser
+is in use, and the tests compare the two.
 
-The stored ``id`` is a unique logical key. ``raw_id`` records the identifier found
-in the annotation before collision handling. Physical pieces of a
-discontinuous feature live in ``segments``; the feature row stores the envelope.
-Synthetic GTF parents use the same identity and provenance machinery as input
-rows. A raw parent identifier spanning incompatible sequence/strand groups is
-an error unless the caller explicitly selects deterministic unique creation.
+A build into a file runs under a DuckDB memory limit (``_MemoryBudget``). A step that needs more is
+retried with a higher limit, and the build checkpoints between steps.
+
+``features.id`` is unique. ``features.raw_id`` keeps the ID a line had before ``create_unique``
+renamed it. When a feature spans several lines, ``features`` has the whole span and ``segments`` the
+lines. A GTF ``gene_id`` that appears on two sequences or strands is an error, unless the caller
+chose ``merge_strategy="create_unique"``.
 
 .. _architecture--schema-and-relationships:
 
-Schema and relationships
-~~~~~~~~~~~~~~~~~~~~~~~~
+Tables and links
+~~~~~~~~~~~~~~~~
 
-Schema v2 has one logical feature row, normalized attributes, direct edges,
-materialized transitive closure, sparse multipart segments, provenance tables,
-and compatibility views. Direct edges are authoritative. Closure is a query
-acceleration structure and the full validator recomputes it from edges in both
-directions.
+:doc:`schema_v2` describes the tables. ``edges`` holds the parent links and is the authority on
+them. ``closure`` holds every ancestor and descendant so that queries need no recursion, and full
+validation works it out again from ``edges`` to compare.
 
-Relationship construction order is fixed:
+The build goes in this order:
 
 .. code-block:: text
 
-   load raw rows → resolve IDs/multipart rows → synthesize GTF parents
-   → create direct edges → compute closure → build indexes → commit metadata
+   rows → IDs and multi-line features → implied GTF parents
+        → parent links → closure → indexes → metadata → commit
 
-Changing that order requires migration, mutation, round-trip, and validator
-tests because IDs embedded in an earlier structure cannot safely be repaired
-afterward.
+If you change the order, test migration, ``update()``, ``delete()``, writing the file back out and
+validation. Later steps store the IDs that earlier ones settled, so an ID cannot change afterwards.
 
-The primary key on ``features.id`` is added after the load, and in strict mode
-after multipart fusion too, with the uniqueness it enforces checked before
-fusion runs. The closure is built
-one level at a time (``schema.build_closure``) and written sorted by descendant;
-edges are written sorted by parent. Indexes are single-column -- DuckDB never
-scans a multi-column one -- and built one at a time; ``attributes(feature_id)``,
-used only by writes, is built on the first write that needs it.
+The primary key on ``features.id`` is added after the rows are in, which is much faster than keeping
+it up to date during the load. In strict mode it also waits until multi-line features are joined; the
+IDs are checked for duplicates before that. ``schema.build_closure`` adds one level at a time and
+writes the result sorted by descendant, and ``edges`` is written sorted by parent. Every index covers
+one column, because DuckDB does not use an index on several. ``attributes(feature_id)`` is only used
+by writes, so the first write that needs it builds it.
 
 .. _architecture--query-routing:
 
-Query routing
-~~~~~~~~~~~~~
+Queries
+~~~~~~~
 
-``FeatureDB`` owns connection lifecycle and query routing. Region queries use the
-R-tree only when the spatial extension and index were successfully created;
-otherwise they filter on ``seqid``, ``start`` and ``end``, which DuckDB prunes by
-zone map. Multipart envelope candidates are rechecked against physical segments.
+``FeatureDB`` owns the connection and decides how to answer a query.
 
-A relationship query is two single-table lookups: the relatives' ids -- from
-``edges`` for level 1, from the closure otherwise -- then those features by
-primary key. A recursive CTE takes over where the walk may run past the
-closure's depth. When the anchor is a feature an open iterator holds, the call
-is prefetched: a window of that iterator's features is answered by one lookup of
-the relation pairs and one fetch of the rows -- by ``file_order`` span where the
-rows are dense, by key otherwise -- and every write invalidates it.
+``region()`` uses the R-tree if the spatial extension loaded during the build. If it did not, DuckDB
+scans ``features``, skipping the blocks whose recorded ranges cannot match. Either way, a feature
+that spans several lines is checked line by line before it is returned.
 
-The batched APIs execute one set-based query and return Arrow by default;
-Pandas and Polars conversions are optional. A loop of scalar queries is not a
-substitute for a batched performance measurement.
+``children()`` and ``parents()`` make two lookups: the IDs, from ``edges`` for level 1 and from
+``closure`` otherwise, and then those features by primary key. When the answer may lie deeper than
+``closure`` goes, a recursive query takes over.
+
+A loop such as ``for gene in db.features_of_type("gene"): db.children(gene)`` would make two lookups
+for every gene, so ``FeatureDB`` reads ahead. When the feature you ask about came from an iterator
+that is still open, the answers for the next features of that iterator are fetched together. Any
+write throws the fetched answers away.
+
+The batched methods run one query for all the IDs or regions you pass and return Arrow, or pandas or
+Polars if you ask. Measure them on their own: a loop over ``children()`` takes a different path.
 
 .. _architecture--validation-migration-and-export:
 
-Validation, migration, and export
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Validation, migration and export
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Fast validation checks inexpensive structural invariants. Full validation adds
-closure equivalence and checks that need recursive or sampled content work.
-Every issue has a stable machine-readable invariant identifier and severity.
+Fast validation runs a fixed number of scans. Full validation also rebuilds the closure and parses a
+sample of attributes again. Each check has a fixed identifier (``INV-1`` and so on) and a severity.
 
-Migration changes physical schema only and remains atomic. SQLite export and
-text serialization consume the logical/physical views rather than inventing a
-second interpretation of multipart or synthetic features.
+Migration adds tables and columns in one transaction and changes no feature. The SQLite export reads
+``segments_all``, so it writes one row for each input line.
 
 .. _architecture--correctness-boundaries:
 
-Correctness boundaries
-----------------------
+What has to agree
+-----------------
 
-- Parser equivalence is checked at records, diagnostics, and exceptions—not
-  merely at row counts.
+- The two parsers, on records, warnings and errors. Equal row counts are not enough.
 
-- Ingest correctness is checked with deterministic feature, relationship, and
-  feature-type signatures.
+- The Rust and Python ingest loops, on every table.
 
-- R-tree/B-tree and scalar/batched routes must agree on IDs and ordering
-  guarantees.
+- A region query with the R-tree and without it, and a query one at a time and in a batch, on which
+  features they return.
 
-- Direct edges, closure, normalized attributes, and synthetic parents must not
-  disagree, even if normal API queries still appear to work.
+- ``edges``, ``closure``, ``attributes`` and inferred parents, with each other. A query can look right
+  while they disagree, so test the tables too.
 
-- Benchmarks run installed release wheels. Importing an ignored in-tree native
-  artifact invalidates a result.
+- A benchmark and the release: it must run an installed release wheel. A build left in the source tree
+  invalidates the result.
 
-See :doc:`Testing <testing>` for the gates around these boundaries and
-:doc:`Benchmark methodology <methodology>` for measurement rules.
+:doc:`testing` describes the test tiers that check these, and :doc:`methodology` the rules for
+measurements.

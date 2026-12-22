@@ -1,29 +1,22 @@
 API reference
 =============
 
-Generated from the docstrings in the installed package, so this page cannot
-drift from the code. The sibling sites hand-write their reference pages;
-gffbase exports 90+ public symbols whose docstrings are themselves executed as
-tests, and a hand-written copy of that surface starts going stale the day it is
-written.
+Import from ``gffbase`` itself: every name in ``gffbase.__all__`` is public, and so are the modules
+on this page. :ref:`installation--compatibility-policy` says how these may change. Names that start
+with an underscore can change in any release.
 
-Name-mangled internals are omitted. Everything shown here is public API and is
-covered by the compatibility guarantees in :doc:`migration`.
-
-----
+:doc:`usage_gallery` has an example of every ``FeatureDB`` method, and :doc:`migration` compares the
+API with gffutils.
 
 The database
 ------------
 
-``FeatureDB`` is the handle returned by :func:`gffbase.create_db` and is where
-almost every query lives.
+:func:`gffbase.create_db` returns a ``FeatureDB``. ``gffbase.FeatureDB(path)`` opens one that exists.
 
 .. autoclass:: gffbase.interface.FeatureDB
    :members:
    :undoc-members:
    :show-inheritance:
-
-----
 
 Building a database
 -------------------
@@ -34,8 +27,6 @@ Building a database
 
 .. autoclass:: gffbase.ingest.IngestStats
    :members:
-
-----
 
 Features
 --------
@@ -54,12 +45,8 @@ Features
 .. autoclass:: gffbase.feature.ParsedFeature
    :no-index:
 
-   The immutable parse result the engines hand to the ingest layer. Its fields
-   mirror ``Feature``'s and are not repeated here: documenting both made every
-   bare reference to ``seqid``, ``start`` or ``end`` ambiguous across the two
-   classes, which is a warning under ``-W`` and a coin-flip link for a reader.
-
-----
+   What the parser yields: the nine columns of one line, before it is in a database. The fields have
+   the same names as those of ``Feature``.
 
 Parsing
 -------
@@ -72,8 +59,6 @@ Parsing
 
 .. autofunction:: gffbase.parser.native_available
 
-----
-
 Reading and writing
 -------------------
 
@@ -85,17 +70,13 @@ Reading and writing
 
 .. autofunction:: gffbase.sqlite_export.export_sqlite
 
-----
-
 Merge criteria
 --------------
 
-Predicates consumed by ``FeatureDB.merge`` and ``merge_all``.
+Rules for ``FeatureDB.merge`` and ``merge_all``.
 
 .. automodule:: gffbase.merge_criteria
    :members:
-
-----
 
 Validation and migration
 ------------------------
@@ -106,8 +87,6 @@ Validation and migration
 .. automodule:: gffbase.migrate
    :members:
 
-----
-
 Exceptions
 ----------
 
@@ -115,13 +94,31 @@ Exceptions
    :members:
    :show-inheritance:
 
-----
+Other packages
+--------------
 
-Compatibility modules
----------------------
+Each needs its extra: ``pip install 'gffbase[biopython]'``, ``'gffbase[pybedtools]'`` or
+``'gffbase[plot]'``.
 
-Ported surface-for-surface from ``gffutils`` so that a script that imported
-them keeps working. See :doc:`migration` for what is guaranteed.
+.. autofunction:: gffbase.biopython_integration.to_seqfeature
+
+.. autofunction:: gffbase.biopython_integration.from_seqfeature
+
+.. autofunction:: gffbase.pybedtools_integration.to_bedtool
+
+.. autofunction:: gffbase.pybedtools_integration.tsses
+
+.. autoclass:: gffbase.contrib.plotting.Gene
+   :members:
+
+Modules named as in gffutils
+----------------------------
+
+A script that imports these from gffutils finds the same names here.
+
+.. automodule:: gffbase.attributes
+
+.. automodule:: gffbase.constants
 
 .. automodule:: gffbase.helpers
    :members:
@@ -134,8 +131,3 @@ them keeps working. See :doc:`migration` for what is guaranteed.
 
 .. automodule:: gffbase.bins
    :members:
-
-----
-
-→ :doc:`usage_gallery` for worked examples of every method · :doc:`migration`
-for the gffutils mapping

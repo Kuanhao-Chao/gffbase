@@ -147,8 +147,8 @@ def parse_gff(
     Parameters
     ----------
     validation : {"ncbi", "gffutils"}
-        Which rule set to apply. ``"ncbi"`` (default here) is the full GFF3
-        specification. ``"gffutils"`` is the compatibility profile used by
+        Which rule set to apply. ``"ncbi"`` (default here) rejects a line that
+        breaks a GFF3 rule. ``"gffutils"`` is the compatibility profile used by
         `create_db`: every rule still runs, but a violation annotates the
         record instead of rejecting it, because real annotation files break
         the spec routinely and gffutils reads them anyway.
@@ -194,6 +194,13 @@ def parse_bytes(
     validation: str = "ncbi",
     engine: str | None = "auto",
 ) -> _Iterator:
+    """Parse GFF3 or GTF held in memory as UTF-8 text. For gzip, use `parse_gff`.
+
+    Takes the same options as `parse_gff` and returns the same iterator::
+
+        records = parse_bytes(b"chr1\\tsrc\\tgene\\t1\\t9\\t.\\t+\\t.\\tID=g1\\n")
+        [record.featuretype for record in records]   # ['gene']
+    """
     eng = _resolve_engine(engine)
     validation = _resolve_validation(validation)
     if eng == "rust":
@@ -221,6 +228,12 @@ def parse_bytes(
 
 
 def detect_dialect(path: str, *, checklines: int = 10, engine: str | None = "auto") -> dict:
+    """How a file writes column 9, judged from its first `checklines` records.
+
+    Returns the dict that `FeatureDB.dialect` holds: whether the file is
+    ``"gff3"`` or ``"gtf"`` (key ``"fmt"``), its separators and quoting, and the
+    order its attributes come in.
+    """
     eng = _resolve_engine(engine)
     if eng == "rust":
         return _rust.detect_dialect(path, checklines=checklines)

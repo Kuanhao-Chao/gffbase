@@ -2912,7 +2912,7 @@ def _write_meta(
     # How many features were built from more than one input line. Stored rather
     # than computed per query because it gates whether the query builders emit
     # the segment-overlap conjunct at all: at zero -- the case for every GTF
-    # corpus, all of GENCODE, and every database migrated from v1 -- they emit
+    # and every compat-mode build, and a database migrated from v1 -- they emit
     # SQL byte-identical to v1 and the segment machinery costs nothing.
     n_multipart = scalar(con, "SELECT COUNT(*) FROM features WHERE n_segments > 1")
     rows = [
