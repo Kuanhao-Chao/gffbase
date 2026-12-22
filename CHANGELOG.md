@@ -99,6 +99,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `x_1`, but `id_conflicts` recorded `x`, and `gffbase validate` reported it
   (INV-13). It now records the id the fused feature has.
 
+- **`bed12()` misplaced the thick span when given `thin_featuretype`.** The
+  thick span is the exon bases no UTR covers. `bed12()` took the shortcut
+  gffutils documents: thickStart at the end of the first UTR row, thickEnd
+  before the start of the last. That is right only with one UTR row at each
+  end. A UTR on one side only gave an inverted span, and a UTR split across
+  exons, which a GTF writes as a row per exon, put it in the wrong place. On
+  MANE v1.5, read in strict mode so each UTR is one feature, 255 of the 19,051
+  transcripts with UTRs came out wrong. The thick span is now what the UTRs
+  leave uncovered, which is the CDS span for all 19,051. When they cover every
+  base there is no thick part, and both ends sit at chromStart, BED's
+  convention. The docstring also said a missing `name_field` falls back to the
+  feature id; it falls back to `.`, as in gffutils.
+
 ### Testing and CI
 
 - **Python 3.11 is the floor everywhere.** CI tests 3.11, 3.12 and 3.14, with

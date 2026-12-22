@@ -292,6 +292,120 @@ def test_bed12_refuses_both_thick_and_thin(bed12_db):
         bed12_db.bed12("t1", thick_featuretype=["CDS"], thin_featuretype=["UTR"])
 
 
+UTRS = ["five_prime_UTR", "three_prime_UTR"]
+
+#: Rows under one transcript on exons 100..200 and 500..600, and the thick
+#: span (BED coordinates) the UTRs leave. Each layout carries the CDS that the
+#: UTRs leave over, so the thin path can be checked against the CDS path.
+UTR_LAYOUTS = {
+    "a UTR row at each end": (
+        [("five_prime_UTR", 100, 119), ("CDS", 120, 200), ("CDS", 500, 580)]
+        + [("three_prime_UTR", 581, 600)],
+        (119, 580),
+    ),
+    "a 5' UTR in two rows": (
+        [("five_prime_UTR", 100, 200), ("five_prime_UTR", 500, 509), ("CDS", 510, 580)]
+        + [("three_prime_UTR", 581, 600)],
+        (509, 580),
+    ),
+    "a 5' UTR only": (
+        [("five_prime_UTR", 100, 119), ("CDS", 120, 200), ("CDS", 500, 600)],
+        (119, 600),
+    ),
+    "a 3' UTR only": (
+        [("CDS", 100, 200), ("CDS", 500, 580), ("three_prime_UTR", 581, 600)],
+        (99, 580),
+    ),
+    "a 5' UTR that ends with its exon": (
+        [("five_prime_UTR", 100, 200), ("CDS", 500, 580), ("three_prime_UTR", 581, 600)],
+        (499, 580),
+    ),
+}
+
+
+def _utr_db(rows, strand="+"):
+    lines = [
+        "##gff-version 3",
+        f"chr1\ts\tmRNA\t100\t600\t.\t{strand}\t.\tID=t",
+        f"chr1\ts\texon\t100\t200\t.\t{strand}\t.\tParent=t",
+        f"chr1\ts\texon\t500\t600\t.\t{strand}\t.\tParent=t",
+    ]
+    lines += [f"chr1\ts\t{ft}\t{s}\t{e}\t.\t{strand}\t.\tParent=t" for ft, s, e in rows]
+    return create_db("\n".join(lines) + "\n", ":memory:", from_string=True)
+
+
+def _thick(line):
+    cols = line.split("\t")
+    return int(cols[6]), int(cols[7])
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+@pytest.mark.parametrize("layout", list(UTR_LAYOUTS))
+def test_bed12_thick_span_from_utrs_is_what_they_leave_uncovered(layout, strand):
+    """`thin_featuretype` names the untranslated parts, so the thick span is
+    the block bases no thin row covers -- the CDS span, when UTRs and CDS
+    tile the exons. gffutils documents a shortcut instead (thickStart at the
+    first thin row's end, thickEnd before the last one's start), which is
+    right only with one UTR row at each end: a UTR on one side only gives an
+    inverted span, and a UTR split across exons puts the span in the wrong
+    place. 255 of MANE v1.5's 19,051 transcripts with UTRs took the shortcut's
+    wrong answer even with each UTR fused into one row, and a GTF has a row
+    per exon."""
+    rows, expected = UTR_LAYOUTS[layout]
+    db = _utr_db(rows, strand)
+    thin = _thick(db.bed12("t", thick_featuretype=None, thin_featuretype=UTRS))
+    assert thin == expected
+    assert thin == _thick(db.bed12("t"))
+
+
+def test_bed12_with_utrs_covering_every_base_has_no_thick_part():
+    """BED's convention for a feature with no thick part: thickStart and
+    thickEnd both at chromStart."""
+    db = _utr_db([("five_prime_UTR", 100, 200), ("five_prime_UTR", 500, 600)])
+    assert _thick(db.bed12("t", thick_featuretype=None, thin_featuretype=UTRS)) == (99, 99)
+
+
+def test_bed12_with_no_thin_rows_is_entirely_thick_as_without_cds():
+    """No UTR rows, nothing thin: the same whole-feature span the CDS path
+    gives a transcript with no CDS, the oracle's."""
+    db = _utr_db([])
+    assert _thick(db.bed12("t", thick_featuretype=None, thin_featuretype=UTRS)) == (100, 600)
+    assert _thick(db.bed12("t")) == (100, 600)
+
+
+def test_bed12_thick_span_from_a_fused_utr_uses_its_segments():
+    """In strict mode, rows that share an ID are one feature with a segment
+    per row. A 5' UTR split across exons spans an intron, which no block
+    contains, so its span would serve; a `UTR` whose one ID is used at both
+    ends spans the whole CDS, so only its segments give the right answer."""
+    head = (
+        "##gff-version 3\n"
+        "chr1\ts\tmRNA\t100\t600\t.\t+\t.\tID=t\n"
+        "chr1\ts\texon\t100\t200\t.\t+\t.\tID=e1;Parent=t\n"
+        "chr1\ts\texon\t500\t600\t.\t+\t.\tID=e2;Parent=t\n"
+    )
+    split_5prime = (
+        "chr1\ts\tfive_prime_UTR\t100\t200\t.\t+\t.\tID=u5;Parent=t\n"
+        "chr1\ts\tfive_prime_UTR\t500\t509\t.\t+\t.\tID=u5;Parent=t\n"
+        "chr1\ts\tCDS\t510\t580\t.\t+\t0\tID=c;Parent=t\n"
+        "chr1\ts\tthree_prime_UTR\t581\t600\t.\t+\t.\tID=u3;Parent=t\n"
+    )
+    one_id_both_ends = (
+        "chr1\ts\tUTR\t100\t119\t.\t+\t.\tID=u;Parent=t\n"
+        "chr1\ts\tCDS\t120\t200\t.\t+\t0\tID=c;Parent=t\n"
+        "chr1\ts\tCDS\t500\t580\t.\t+\t2\tID=c;Parent=t\n"
+        "chr1\ts\tUTR\t581\t600\t.\t+\t.\tID=u;Parent=t\n"
+    )
+    for body, fused, thin, expected in (
+        (split_5prime, "u5", UTRS, (509, 580)),
+        (one_id_both_ends, "u", ["UTR"], (119, 580)),
+    ):
+        db = create_db(head + body, ":memory:", from_string=True, mode="strict")
+        assert len(db[fused].segments) == 2
+        assert _thick(db.bed12("t", thick_featuretype=None, thin_featuretype=thin)) == expected
+        assert _thick(db.bed12("t")) == expected
+
+
 def test_children_bp_sums_exon_lengths(hier_db):
     # t1: exon e1 = 100..200 (101 bp), e2 = 500..600 (101 bp)
     bp = hier_db.children_bp("t1", child_featuretype="exon")

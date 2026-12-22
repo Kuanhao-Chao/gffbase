@@ -125,6 +125,29 @@ def _with_coordinates(features):
     return [f for f in features if f.start is not None and f.end is not None]
 
 
+def _uncovered(blocks, covered):
+    """The parts of `blocks` that no interval in `covered` overlaps.
+
+    Both are 1-based closed `(start, end)` intervals. The result is in block
+    order, so with blocks sorted by start it is too.
+    """
+    covered = sorted(covered)
+    out = []
+    for start, end in blocks:
+        pos = start
+        for c_start, c_end in covered:
+            if c_start > end:
+                break
+            if c_end < pos:
+                continue
+            if c_start > pos:
+                out.append((pos, c_start - 1))
+            pos = max(pos, c_end + 1)
+        if pos <= end:
+            out.append((pos, end))
+    return out
+
+
 #: Sort keys `order_by` accepts, mapped to the SQL that implements each.
 #:
 #: This is a WHITELIST, and it restores the documented contract rather than
@@ -3306,18 +3329,28 @@ class FeatureDB:
             feature: The parent, as an id or a `Feature`.
             block_featuretype: Child types that become BED blocks (exons).
             thick_featuretype: Child types that define the thick region
-                (coding sequence).
-            thin_featuretype: Child types that define the thin region. When
-                given, it is honoured rather than inferred.
-            name_field: Attribute used for BED column 4. Falls back to the
-                feature id when absent.
+                (coding sequence): it runs from the first one's start to the
+                last one's end.
+            thin_featuretype: Child types that define the thin region
+                (untranslated sequence), in place of `thick_featuretype`,
+                which must then be None. The thick region is then the block
+                bases that none of them covers.
+            name_field: Attribute used for BED column 4; `.` when the
+                feature has no such attribute.
             color: RGB string for column 9, e.g. `"255,0,0"`.
 
         Returns:
             A tab-separated BED12 line, without a trailing newline.
 
+        Raises:
+            ValueError: Both `thick_featuretype` and `thin_featuretype` were
+                given, the feature has no coordinates, or its blocks do not
+                start at its start and end at its end.
+
         Note:
-            A feature with no thick children is emitted as entirely thick.
+            A feature with no thick children, or no thin ones, is emitted as
+            entirely thick. One whose thin children cover every block has no
+            thick part: thickStart and thickEnd are both chromStart.
             `blockSizes` and `blockStarts` carry no trailing comma.
 
         Example::
@@ -3343,43 +3376,11 @@ class FeatureDB:
         chrom_start = feature.start - 1
         chrom_end = feature.end
 
-        if thin_featuretype:
-            # The complement of `thick`: the caller names the UNtranslated
-            # parts, and the thick span is what lies between them. Accepted and
-            # silently ignored before, so `thin_featuretype=["UTR"]` returned a
-            # record with the thick span covering the whole feature.
-            thin = _with_coordinates(
-                self.children(feature, featuretype=list(thin_featuretype), order_by="start")
-            )
-            if thin:
-                thick_start, thick_end = thin[0].end, thin[-1].start - 1
-            else:
-                thick_start, thick_end = feature.start, feature.end
-        else:
-            thick = _with_coordinates(
-                self.children(feature, featuretype=list(thick_featuretype), order_by="start")
-            )
-            if thick:
-                thick_start, thick_end = thick[0].start - 1, thick[-1].end
-            else:
-                # No CDS: the oracle marks the whole feature thick, using its
-                # 1-based start. Collapsing both to `chrom_start` -- which this
-                # did -- renders an entirely thin feature, the opposite claim.
-                thick_start, thick_end = feature.start, feature.end
-
-        try:
-            name_value = feature.attributes[name_field][0]
-        except (KeyError, IndexError):
-            name_value = "."
-        score = feature.score if feature.score not in (".", "") else "0"
-        # `.` is a legal BED strand and means "unstranded". Rewriting it to `+`
-        # asserts an orientation the source did not have.
-        strand = feature.strand if feature.strand in ("+", "-") else "."
-        rgb = (color or "0,0,0").replace(" ", "").strip()
         # BED12 requires blockCount to equal the number of entries in
         # blockSizes and blockStarts, so a block with missing coordinates has
-        # to drop out of all three together, not just the two lists.
-        sized = [(b.start, b.end) for b in blocks if b.start is not None and b.end is not None]
+        # to drop out of all three together, not just the two lists --
+        # `_with_coordinates` above drops it.
+        sized = [(b.start, b.end) for b in blocks]
         if not sized:
             # A feature with no block children is one block: itself.
             sized = [(feature.start, feature.end)]
@@ -3403,6 +3404,54 @@ class FeatureDB:
                 f"End of last exon ({last_end}) does not match end of feature ({feature.end})"
             )
 
+        if thin_featuretype:
+            # The caller names the untranslated parts, so the thick span is
+            # the block bases none of them covers. gffutils documents a
+            # shortcut instead -- thickStart at the first thin row's end,
+            # thickEnd before the last one's start -- which holds only with
+            # one thin row at each end: a UTR on one side only gave an
+            # inverted span, and a UTR split across exons, a row per exon in
+            # a GTF, put the span in the wrong place. Subtracting segments
+            # rather than spans keeps a fused UTR exact whatever its shape.
+            thin = _with_coordinates(
+                self.children(feature, featuretype=list(thin_featuretype), order_by="start")
+            )
+            if thin:
+                untranslated = [
+                    (s.start, s.end) for f in thin for s in _with_coordinates(f.segments)
+                ]
+                coding = _uncovered(sized, untranslated)
+                if coding:
+                    thick_start = min(s for s, _ in coding) - 1
+                    thick_end = max(e for _, e in coding)
+                else:
+                    # Every block base is thin. UCSC's BED definition: "When
+                    # there is no thick part, thickStart and thickEnd are
+                    # usually set to the chromStart position."
+                    thick_start = thick_end = chrom_start
+            else:
+                thick_start, thick_end = feature.start, feature.end
+        else:
+            thick = _with_coordinates(
+                self.children(feature, featuretype=list(thick_featuretype), order_by="start")
+            )
+            if thick:
+                thick_start, thick_end = thick[0].start - 1, thick[-1].end
+            else:
+                # No CDS: the oracle marks the whole feature thick, using its
+                # 1-based start. Collapsing both to `chrom_start` -- which this
+                # did -- renders an entirely thin feature, the opposite claim.
+                thick_start, thick_end = feature.start, feature.end
+
+        try:
+            name_value = feature.attributes[name_field][0]
+        except (KeyError, IndexError):
+            name_value = "."
+        score = feature.score if feature.score not in (".", "") else "0"
+        # `.` is a legal BED strand and means "unstranded". Rewriting it to `+`
+        # asserts an orientation the source did not have.
+        strand = feature.strand if feature.strand in ("+", "-") else "."
+        rgb = (color or "0,0,0").replace(" ", "").strip()
         block_count = len(sized)
         # No trailing comma. UCSC tolerates one, but the oracle emits none and
         # a differential comparison sees every line as different.
