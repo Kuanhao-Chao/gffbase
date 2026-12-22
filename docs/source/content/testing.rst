@@ -3,135 +3,124 @@
 Testing and release gates
 =========================
 
-GFFBase separates quick developer feedback from compatibility, large-corpus,
-and publication work. A bare ``pytest`` intentionally excludes the latter tiers.
-
 .. _testing--test-tiers:
 
 Test tiers
 ----------
 
+``pytest`` on its own runs the first tier, in a few minutes and without a network. Run another when your
+change needs it.
+
 .. list-table::
    :header-rows: 1
-   :widths: 34 33 33
+   :widths: 14 46 40
 
    * - Tier
      - Command
-     - Purpose
+     - What it covers
    * - Default
      - ``pytest``
-     - Deterministic unit, integration, regression, and bounded property tests
-   * - B-tree
+     - Units, integration, past bugs, a short run of the generated tests
+   * - No R-tree
      - ``GFFBASE_TEST_DISABLE_RTREE=1 pytest``
-     - Run the same behavior through the spatial fallback
+     - The same tests, with region queries answered by a scan
    * - Parity
      - ``pytest -m parity``
-     - Compare the public compatibility surface with the pinned gffutils oracle
+     - The same calls in gffbase and gffutils, compared
+   * - Property
+     - ``GFFBASE_HYPOTHESIS_PROFILE=extended pytest -m property``
+     - 500 generated cases per property instead of 40
    * - Slow
      - ``pytest -m slow``
-     - Longer local cases excluded from normal iteration
+     - Longer cases
    * - Corpus
      - ``pytest -m corpus``
-     - Full real-annotation ingestion and structural validation
+     - Real annotations: ingest, full validation, and the documentation examples that use them
    * - Rust
      - ``cargo test --manifest-path rust/Cargo.toml --locked --release``
-     - Native parser and Rust-level edge cases
+     - The Rust parser
    * - Docs
      - ``make -C docs html SPHINXOPTS="-W --keep-going"``
-     - API imports, links, generated content, and navigation
+     - The site builds with no warning
 
-Use an explicit marker expression when combining tiers, for example
-``pytest -m "slow or corpus"``. Corpus tests require the verified files in
-``benchmarks/data/`` and should use a scratch directory on a volume with enough
-space.
+To combine tiers, name them: ``pytest -m "slow or parity"``. The parity tier needs ``gffutils`` 0.14, from
+the commit that ``.github/workflows/ci.yml`` pins. The corpus tier needs the files from
+``benchmarks/download_corpora.py`` (see :doc:`datasets`) and tens of GB of disk, and skips the files you
+have not downloaded.
 
 .. _testing--parser-and-property-testing:
 
-Parser and property testing
----------------------------
+Comparing the two parsers
+-------------------------
 
-The native and fallback parsers are independent implementations of one public
-contract. Generated cases compare records, warnings, metadata, and failure
-classes across file, gzip, and byte entry points. Round-trip properties cover
-Unicode, quoting, reserved characters, and percent encoding. Test generation
-is bounded in normal CI; a longer profile is available for scheduled or manual
-hardening runs. Every minimized failure becomes a deterministic regression.
+The Rust parser and the Python one are written separately, so each checks the other. The tests feed both
+the same files, compressed files and byte strings, generated ones included, and compare the records,
+warnings and errors. Other generated tests write a feature out and read it back, with Unicode, quotes,
+reserved characters and percent escapes in it. An input that fails becomes a test of its own.
 
 .. _testing--database-oracles:
 
-Database oracles
-----------------
+Checking the database
+---------------------
 
-Small generated DAGs provide an implementation-independent reference for
-parents, children, closure depth, and mutation. Tests compare:
+Tests build small random hierarchies and work out the right answer without the database. They compare:
 
-- closure results with recursive traversal of direct edges;
-- scalar and batched APIs;
-- R-tree and B-tree region results;
-- state before and after update, delete, and relationship mutation;
-- default conflict rejection with explicit multipart and unique-creation
-  policies.
+- the stored closure with a walk over the direct links;
+- each query with its batched version, and region queries with and without the R-tree;
+- the database before and after ``update()``, ``delete()`` and ``add_relation()``.
 
-Mutation tests also corrupt internal tables deliberately. The validator must
-detect missing, extra, and wrong-depth closure rows, orphan attributes, and
-incoherent synthetic parents.
+Other tests damage a database on purpose (a missing or invented closure row, attributes without a
+feature) and expect the validator to say so.
+
+.. _testing--gffutils-parity:
+
+Comparing with gffutils
+-----------------------
+
+The parity tier calls ``gffutils`` and gffbase with the same input and compares the results, so nothing
+rests on recorded output. ``tests/parity/deviations.toml`` lists every difference that is meant. A
+difference that is not on the list fails, and so does an entry on the list that no longer differs.
+
+.. _testing--documentation-examples:
+
+Documentation examples
+----------------------
+
+Every Python and shell example in ``docs/``, ``README.md`` and ``MIGRATION.md`` runs, in page order, and the
+output shown under it has to match. An example that cannot run says why in a ``docs-test`` comment, and
+the number of those may only go down. Other tests compare the lists on the reference pages, such as the
+parser's rules and the validator's checks, with the code.
 
 .. _testing--installation-modes:
 
-Installation modes
-------------------
+Before a release
+----------------
 
-Release confidence requires more than an editable checkout:
+``release-artifacts.yml`` builds the wheels and the source archive once, installs each into an empty
+environment outside the repository, and tests the installed copy: that it has the compiled parser, that
+the versions agree, and that it builds and queries a database. The files that pass are the files that get
+published.
 
-1. Build a clean wheel outside the source package directory.
-2. Install it into an empty environment.
-3. Verify the imported package and native-extension paths, versions, and wheel
-   checksum.
+If Python reports a version mismatch between gffbase and its compiled module, rebuild the module
+(``maturin develop --release``). Putting ``python/`` on ``PYTHONPATH`` does not help.
 
-4. Run parser sentinels and a small database round trip.
-5. Separately exercise editable native and forced fallback installations.
-
-A Python/native version mismatch is a hard failure. Do not repair it by adding
-the repository's ``python/`` directory to ``PYTHONPATH``; rebuild the extension or
-install the intended wheel.
+``qualification.yml`` is started by hand. It runs the default tier on every supported system and Python
+version, with and without the R-tree, and every other tier on Linux.
 
 .. _testing--ci-and-release-acceptance:
 
-CI and release acceptance
--------------------------
+What CI requires
+----------------
 
-CI covers supported operating systems and Python versions, R-tree/B-tree
-routing, minimum and current dependencies, a clean-wheel smoke test, the
-pinned parity oracle, Rust lint/tests, typing, formatting, and strict docs.
-Coverage may not fall below the platform gate, but coverage alone is not
-evidence of correctness: every new decision branch needs an assertion about
-its output or failure.
+Every pull request runs the default tier on Linux, macOS and Windows, with and without the R-tree, on
+DuckDB 1.5 and 2; the oldest supported DuckDB and PyArrow; the parity, Rust and docs tiers; a build from
+the source archive; and ``ruff``, ``mypy``, ``rustfmt`` and ``clippy``. Test coverage has a minimum for each
+system. Coverage shows that a line ran, not that it was right, so a new branch needs a test that would
+fail if the branch were wrong.
 
-Large-corpus and cluster benchmark runs are release evidence rather than normal
-PR jobs. A tag-ready candidate requires their recorded input hashes, successful
-full validation, matching correctness signatures, and a clean tracked tree.
+Once a week, ``property.yml`` runs the extended property tier, and the default tier on DuckDB's newest
+preview build. If either fails, it opens an issue.
 
-.. _testing--three-checks-most-suites-do-not-have:
-
-Three checks most suites do not have
-------------------------------------
-
-**Differential parity against a pinned oracle.** The parity tier compares
-gffbase against a git-pinned ``gffutils`` build rather than against recorded
-expectations. Every deliberate difference is declared in a register, and the
-suite fails both on an undeclared gap and on a declaration that has gone stale,
-so the compatibility claim cannot drift in either direction.
-
-**The documentation's own code runs.** Every runnable snippet in ``docs/``,
-``README.md`` and ``MIGRATION.md`` is extracted and executed against the
-vendored fixtures, so a documented example cannot rot unnoticed. Skipping is
-opt-out and must state a reason, and the number of exemptions is a ratchet that
-may fall but never rise -- which keeps "just skip it" from becoming the easy fix
-for a failing example.
-
-**Release invariants.** Version agreement across every file that states a
-version, packaging manifests resolving to real files, workflow YAML that GitHub
-will actually load, documentation links that resolve to pages which exist, and
-every published benchmark table matching the committed measurements it claims to
-come from. These run in the ordinary suite, not only at release time, because a
-release-day failure is the most expensive place to learn about them.
+The default tier also checks the release itself: that every file naming a version agrees, that the
+workflows load, that links in the documentation resolve, and that the published benchmark tables match
+the results they come from.

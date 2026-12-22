@@ -3,122 +3,98 @@
 Datasets
 ========
 
-The annotation corpora gffbase is tested and benchmarked against, where to get
-them, and what each one is useful for. None is bundled: they are large, they
-belong to their publishers, and they update on their own schedules.
-
-Everything here is fetched by one script:
+The annotations GFFBase is tested and benchmarked on. They are not part of the package. One script
+downloads them, and checks the size and SHA-256 of each file:
 
 .. docs-test: skip reason="downloads 257 MB of corpora"
 
 .. code-block:: bash
 
-   python benchmarks/download_corpora.py            # all five, ~257 MB
-   python benchmarks/download_corpora.py --only mane --only chess   # just two
+   python benchmarks/download_corpora.py                          # all five, 257 MB
+   python benchmarks/download_corpora.py --only mane              # or one of them
 
-Downloads land in ``benchmarks/data/``, write through a ``.part`` file, and are
-accepted only after expected size, SHA-256, and gzip integrity checks. An
-existing file is verified rather than silently skipped.
-
-----
+They go to ``benchmarks/data/``. A file that is already there is checked again. To try GFFBase without a
+download, use the files that ship with it (:ref:`datasets--test-fixtures`).
 
 .. _datasets--at-a-glance:
 
-At a glance
------------
+Human annotations
+-----------------
 
 .. list-table::
    :header-rows: 1
-   :widths: 20 20 20 20 20
+   :widths: 30 12 18 14 26
 
-   * - Corpus
+   * - Annotation
      - Format
-     - Feature lines
+     - Features
      - Download
-     - Fetch with
-   * - **GENCODE v49** basic
+     - Name for ``--only``
+   * - GENCODE v49 basic
      - GTF
      - 6,068,892
      - 67 MB
-     - ``--only gencode-gtf``
-   * - **GENCODE v49** basic
+     - ``gencode-gtf``
+   * - GENCODE v49 basic
      - GFF3
      - 6,066,054
      - 85 MB
-     - ``--only gencode-gff3``
-   * - **RefSeq GRCh38.p14**
+     - ``gencode-gff3``
+   * - RefSeq GRCh38.p14
      - GFF3
      - 4,932,571
      - 75 MB
-     - ``--only refseq``
-   * - **CHESS 3.1.3**
+     - ``refseq``
+   * - CHESS 3.1.3
      - GFF3
      - 2,761,061
      - 20 MB
-     - ``--only chess``
-   * - **MANE v1.5** (Ensembl IDs)
+     - ``chess``
+   * - MANE v1.5, Ensembl IDs
      - GFF3
      - 524,834
      - 10 MB
-     - ``--only mane``
+     - ``mane``
 
-GENCODE ships the **same biological release in both GTF and GFF3**, which is
-why both are here. They are related biological releases, but their row models
-and default inference behavior still differ, so they are not by themselves a
-controlled measurement of format cost — the published GTF row is measured with
-inference disabled on both sides, and the GFF3 row with each engine's defaults.
-Numbers: :doc:`Performance <performance>`. Method:
-:doc:`Methodology <methodology>`.
-
-----
+:doc:`performance` has the time each takes and :doc:`methodology` how that was measured.
 
 .. _datasets--what-each-one-is-for:
 
-What each one is for
---------------------
+What is different about each
+----------------------------
 
-**GENCODE v49** — the reference human annotation and flagship ingest benchmark.
-This GTF contains 86,369 ``gene`` rows and 293,203 ``transcript`` rows; it is not a
-leaf-only file. The benchmark measures it once with default compatibility
-inference and once with inference disabled. A third, reproducibly transformed
-copy removes those parent rows to measure actual synthesis in isolation.
+GENCODE v49 is the largest. Its GTF has a line for every gene (86,369) and transcript (293,203), so
+read it with ``disable_infer_genes=True, disable_infer_transcripts=True``.
+``benchmarks/prepare_gtf_control.py`` makes a copy without those lines, for timing the inference itself.
 
-**RefSeq GRCh38.p14** — NCBI's annotation, with ``Dbxref``, ``Note`` and ``gbkey``
-attributes and ``NC_000001.11``-style sequence names. The stress test for
-attribute handling.
+RefSeq has the most varied attributes (``Dbxref``, ``Note``, ``gbkey``) and names its sequences like
+``NC_000001.11``.
 
-**CHESS 3.1.3** — dense relations and custom attributes, across 316 sequences
-including alt contigs and scaffolds.
+CHESS covers 316 sequences, among them alternative contigs and scaffolds, and has attributes of its own.
 
-**MANE v1.5** — one representative transcript per gene, with Ensembl IDs.
-Small and tidy: the corpus to reach for when you want a real annotation that
-ingests in twenty seconds.
+MANE has one transcript for most genes. It takes seconds to load, so start with it when you want to
+try something on a real annotation.
 
 .. important::
 
-   **Three of the five need a duplicate-ID policy**
-
-   **RefSeq, MANE and GENCODE's GFF3 edition** all use the split-CDS
-   convention: one CDS spread over several lines that share an ``ID``.
-   ``create_db`` raises ``DuplicateIDError`` on them, as ``gffutils`` does, until you
-   say how to read them: ``merge_strategy="create_unique"`` renames the repeated
-   rows, and ``mode="strict"`` joins them into one discontinuous feature. See
-   :doc:`Compatibility & strict modes <modes>`.
-
-----
+   RefSeq, MANE and GENCODE's GFF3 write a CDS as several lines with the same ``ID``. ``create_db()``
+   raises ``DuplicateIDError`` on them, as ``gffutils`` does, until you choose how to read them:
+   ``merge_strategy="create_unique"`` makes each line a feature, and ``mode="strict"`` joins them into one.
+   See :doc:`modes`.
 
 .. _datasets--extended-corpora:
 
-Extended corpora
-----------------
+Other organisms and sources
+---------------------------
 
-Nine more files, for robustness rather than the headline numbers: each is a
-convention the five human annotations above do not exercise. They are pinned
-by URL, size and SHA-256 in ``benchmarks/corpora.py`` (``EXTENDED_CORPORA``),
-fetched into ``benchmarks/data/extended/`` by
-``python benchmarks/download_corpora.py --extended`` (about 1.9 GB), and
-ingested and fully validated by ``tests/test_corpus_extended.py``
-(``pytest -m corpus``).
+Nine more files have conventions that the five above do not. ``benchmarks/corpora.py`` lists them under
+``EXTENDED_CORPORA``. They take 1.9 GB:
+
+.. docs-test: skip reason="downloads 1.9 GB of corpora"
+
+.. code-block:: bash
+
+   python benchmarks/download_corpora.py --extended
 
 .. list-table::
    :header-rows: 1
@@ -127,98 +103,100 @@ ingested and fully validated by ``tests/test_corpus_extended.py``
    * - Corpus
      - Format
      - Download
-     - What it exercises
-   * - **Ensembl 116** mouse
+     - What is different
+   * - Ensembl 116 mouse
      - GFF3, GTF
      - 78, 103 MB
      - ``gene:``/``transcript:`` id prefixes; a non-human genome of the
        same shape
-   * - **NCBI RefSeq** *E. coli* K-12
+   * - NCBI RefSeq *E. coli* K-12
      - GFF3
      - 0.4 MB
      - a prokaryote: a circular replicon, genes without transcripts
-   * - **FlyBase** r6.69
+   * - FlyBase r6.69
      - GFF3
      - 786 MB
      - shipped as a gzipped *tar*; 31.8 M rows, most of them alignments
-   * - **WormBase** WS298
+   * - WormBase WS298
      - GFF3, GTF
      - 742, 8 MB
      - 53 M rows of mixed evidence; the canonical gene set as GTF
-   * - **UCSC** hg38 ``knownGene``, ``ncbiRefSeq``
+   * - UCSC hg38 ``knownGene``, ``ncbiRefSeq``
      - GTF
      - 37, 40 MB
      - no gene rows; one transcript id on several contigs
-   * - **T2T CHM13** RefSeq Liftoff v5.2
+   * - T2T CHM13 RefSeq Liftoff v5.2
      - GFF3
      - 54 MB
      - Liftoff's ``_1`` copies of lifted features
 
-FlyBase, WormBase and Ensembl mouse are tested as whole-sequence slices (one
-chromosome each) so the test stays in minutes; the full files load too.
-UCSC and NCBI replace some of these files in place, so a digest mismatch there
-means a new upstream build rather than a corrupt download.
-
-----
+The tests load one chromosome of FlyBase and Ensembl mouse and the mitochondrial genome of WormBase's
+GFF3, which keeps them to minutes. UCSC and NCBI sometimes replace a file at the same address. If a
+checksum does not match, the publisher may have a new version.
 
 .. _datasets--sources:
 
-Sources
--------
-
-Each is downloaded from its publisher, never re-hosted:
+Where they come from
+--------------------
 
 .. list-table::
    :header-rows: 1
-   :widths: 50 50
+   :widths: 30 70
 
-   * - Corpus
-     - Source
+   * - Annotation
+     - Publisher
    * - GENCODE v49
-     - `ftp.ebi.ac.uk <https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/>`__ — GENCODE, EMBL-EBI
+     - `EMBL-EBI <https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/>`__
    * - RefSeq GRCh38.p14
-     - `ftp.ncbi.nlm.nih.gov <https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/>`__ — NCBI, annotation release RS_2025_08
+     - `NCBI, release RS_2025_08 <https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/>`__
    * - MANE v1.5
-     - `ftp.ncbi.nlm.nih.gov <https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/release_1.5/>`__ — NCBI / EMBL-EBI
+     - `NCBI and EMBL-EBI <https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/release_1.5/>`__
    * - CHESS 3.1.3
-     - `github.com/chess-genome/chess <https://github.com/chess-genome/chess/releases>`__ — Salzberg lab
+     - `Salzberg lab <https://github.com/chess-genome/chess/releases>`__
 
-**Licensing.** Each corpus carries its publisher's terms, which gffbase does
-not alter and cannot grant. Cite the annotation you used alongside gffbase —
-see :doc:`Citation <citation>`.
-
-----
+Each has its publisher's licence. Cite the annotation you used as well as GFFBase: see :doc:`citation`.
 
 .. _datasets--test-fixtures:
 
-Test fixtures
--------------
+Files that ship with GFFBase
+----------------------------
 
-Separately from the corpora above, the test suite uses small vendored
-fixtures, committed to the repository:
+The package has small files that the examples in this documentation use. ``example_filename()`` finds
+them:
+
+.. code-block:: python
+
+   import gffbase
+
+   path = gffbase.example_filename("hierarchy.gff3")
+   with gffbase.create_db(path, ":memory:") as db:
+       print(db.count_features_of_type(), "features")
+
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   8 features
 
 .. list-table::
    :header-rows: 1
-   :widths: 50 50
+   :widths: 34 66
 
-   * - Fixture
-     - What it is
+   * - In the repository
+     - What they are
    * - ``tests/data/*.gff3``, ``*.gtf``
-     - Hand-written files covering the hierarchy, GTF synthesis and coordinate edge cases
+     - Small files written for GFFBase's tests
    * - ``tests/data/upstream/``
-     - 32 files copied verbatim from the ``gffutils`` test corpus, with ``PROVENANCE.md`` recording the commit and licence
+     - 32 files from the tests of ``gffutils``. ``PROVENANCE.md`` has the commit and licence.
    * - ``tests/data/v1/``
-     - A schema-v1 database, gzipped, for the migration tests
+     - A database that GFFBase 0.1 wrote, for the upgrade tests
+   * - ``tests/data/duckdb2/``
+     - A database written by DuckDB 2, which DuckDB 1 cannot open
 
-These total under a megabyte and need no download, which is why the default
-``pytest`` run needs no network. The corpus tests are opt-in:
+The default tests need no download. The corpus tests use the files above, and skip those you do not have:
 
-.. docs-test: skip reason="downloads the corpora, then runs the corpus tier"
+.. docs-test: skip reason="runs the corpus tier"
 
 .. code-block:: bash
 
-   python benchmarks/download_corpora.py
    pytest -m corpus
-
-They ingest each real annotation and run the full structural validator over
-it — the strongest end-to-end correctness evidence in the project.

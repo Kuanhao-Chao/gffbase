@@ -44,9 +44,9 @@ What each part does
 Parsing
 ~~~~~~~
 
-``parser.py`` uses the compiled ``gffbase._native`` when its version matches the package and
-``_pyfallback`` when it does not. For the same input and settings, both must return the same
-records, warnings and directives, and fail in the same way.
+``parser.py`` uses the compiled ``gffbase._native``, or ``_pyfallback`` where that is not installed. A
+compiled module from another version stops the import with an error. For the same input and settings, the
+two must return the same records, warnings and directives, and fail in the same way.
 
 Neither parser loads the whole file. The Rust parser reads through a window of about 1 MiB and the
 Python one goes line by line, for plain and gzip input alike. gzip is recognized by content, a tar
