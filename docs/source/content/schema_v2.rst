@@ -241,40 +241,39 @@ in ``segments_all``.
 .. code-block:: sql
 
    CREATE TABLE features (
-       id              VARCHAR NOT NULL,   -- logical key; UNIQUE INDEX post-load
-       raw_id          VARCHAR NOT NULL,   -- id as derived from col 9, pre-resolution
-       seqid           VARCHAR NOT NULL,   -- logical: invariant across segments
+       id              VARCHAR NOT NULL,   -- logical key; made the primary key after the load
+       seqid           VARCHAR NOT NULL,   -- logical: the same on every segment
        source          VARCHAR,            -- logical
        featuretype     VARCHAR NOT NULL,   -- logical
-       strand          VARCHAR,            -- logical
-       start           BIGINT,             -- ENVELOPE = MIN(segment.start). NULLABLE.
-       "end"           BIGINT,             -- ENVELOPE = MAX(segment.end).   NULLABLE.
-       score           VARCHAR,            -- representative: segment 0
-       frame           VARCHAR,            -- representative: segment 0
-       attributes_blob BLOB,               -- representative: segment 0
-       extra_blob      BLOB,               -- representative: segment 0
+       start           BIGINT,             -- envelope, MIN(segment start); NULL for "."
+       "end"           BIGINT,             -- envelope, MAX(segment end); NULL for "."
+       score           VARCHAR,            -- segment 0's
+       strand          VARCHAR,            -- logical: one feature, one orientation
+       frame           VARCHAR,            -- segment 0's
+       attributes_blob BLOB,               -- segment 0's
+       extra_blob      BLOB,               -- segment 0's
        file_order      BIGINT,             -- segment 0's line ordinal
+       is_synthetic    BOOLEAN DEFAULT FALSE,
+       raw_id          VARCHAR,            -- the id column 9 gave, before duplicate resolution
        occ             INTEGER NOT NULL DEFAULT 0,   -- load-time occurrence of raw_id
        n_segments      INTEGER NOT NULL DEFAULT 1,
-       is_synthetic    BOOLEAN NOT NULL DEFAULT FALSE,
-       id_origin       VARCHAR NOT NULL DEFAULT 'attribute',
+       id_origin       VARCHAR NOT NULL DEFAULT 'attribute',   -- or 'autoincrement'
        seqid_y         BIGINT
-       -- , bbox GEOMETRY  <- conditional ALTER when the spatial extension loads
+       -- , bbox GEOMETRY   added by ALTER TABLE when the spatial extension loads
    );
 
    CREATE TABLE segments (
        feature_id      VARCHAR NOT NULL,
-       seg_idx         INTEGER NOT NULL,   -- 0-based, ordered by FILE APPEARANCE
+       seg_idx         INTEGER NOT NULL,   -- 0-based, in the order the lines appear
        start           BIGINT,
        "end"           BIGINT,
        score           VARCHAR,
-       frame           VARCHAR,            -- per-segment CDS phase: the main reason this table exists
+       frame           VARCHAR,            -- the CDS phase of each line: why this table exists
        attributes_blob BLOB NOT NULL,
        extra_blob      BLOB,
        file_order      BIGINT NOT NULL,
        attrs_same_as_seg0 BOOLEAN NOT NULL DEFAULT TRUE,
        seqid_y         BIGINT
-       -- , bbox GEOMETRY
    );
 
 **Invariant:** ``segments`` holds rows only for ``feature_id``\ s with
@@ -300,12 +299,12 @@ the builder appends an integer instead.
    CREATE OR REPLACE VIEW segments_all AS
        SELECT id AS feature_id, 0 AS seg_idx, seqid, source, featuretype, strand,
               start, "end", score, frame, attributes_blob, extra_blob,
-              file_order, seqid_y
+              file_order, is_synthetic, seqid_y
        FROM features WHERE n_segments = 1
    UNION ALL
        SELECT s.feature_id, s.seg_idx, f.seqid, f.source, f.featuretype, f.strand,
               s.start, s."end", s.score, s.frame, s.attributes_blob, s.extra_blob,
-              s.file_order, s.seqid_y
+              s.file_order, f.is_synthetic, s.seqid_y
        FROM segments s JOIN features f ON f.id = s.feature_id;
 
 Exactly one row per physical input line — the ``n_segments = 1`` filter is what
@@ -320,12 +319,12 @@ makes the branches disjoint. Every physical-level consumer (``explode_segments``
 .. code-block:: sql
 
    CREATE TABLE attributes (
-       feature_id VARCHAR  NOT NULL,   -- LOGICAL id
-       key        VARCHAR  NOT NULL,
-       value      VARCHAR  NOT NULL,
-       idx        SMALLINT NOT NULL DEFAULT 0,  -- multivalue index (v1 meaning)
-       seg_idx    INTEGER  NOT NULL DEFAULT 0,  -- owning physical line
-       ord        INTEGER  NOT NULL DEFAULT 0   -- pair position within that line
+       feature_id VARCHAR NOT NULL,   -- logical id
+       key        VARCHAR NOT NULL,
+       value      VARCHAR NOT NULL,
+       idx        INTEGER NOT NULL DEFAULT 0,   -- position among the key's values (v1 meaning)
+       seg_idx    INTEGER NOT NULL DEFAULT 0,   -- owning physical line
+       ord        INTEGER NOT NULL DEFAULT 0    -- pair position within that line
    );
 
 **Storage rule:** rows with ``seg_idx > 0`` exist only where that segment's raw
@@ -371,13 +370,44 @@ is unknown. In ``ncbi`` validation a null coordinate is an error.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``duplicates`` must be exactly what gffutils writes, because ``export_sqlite``
-copies it verbatim and the oracle's ``_candidate_merges`` reads it. As
-established in Phase 4, gffutils populates it **only** from the
-``merge``\ →\ ``create_unique`` fallback.
+copies it verbatim and the oracle's ``_candidate_merges`` reads it. As in
+gffutils, only the ``merge``\ →\ ``create_unique`` fallback writes to it. A
+plain ``create_unique`` rename, and a line that ``warning`` or ``replace``
+drops, is recorded in neither table.
 
-A gffbase-native ``id_conflicts`` table records every resolution
-(``multipart`` / ``create_unique`` / ``merge`` / ``merge_fallback`` /
-``warning_dropped`` / ``replaced`` / ``strict_split``) with the reason.
+``id_conflicts`` is gffbase's own, for the resolutions ``duplicates`` has no
+place for. Its ``kind`` column takes five values:
+
+``multipart``
+    Strict mode fused lines that share an ID into one discontinuous feature.
+``strict_split``
+    Lines that share an ID differ in seqid, source, featuretype or strand, so
+    ``on_multipart_conflict="split"`` kept them as separate features.
+    ``detail`` says how they differ.
+``gtf_synthesis_split``
+    A GTF ``gene_id`` or ``transcript_id`` spans more than one (seqid, strand)
+    group, or collides with a feature of another type, so each group got its
+    own inferred parent. ``detail`` names the group.
+``synthesized_id_spec``
+    ``id_spec`` renamed an inferred gene or transcript.
+``parent_cycle``
+    A ``Parent`` edge that closes a cycle, which the closure does not follow.
+    ``raw_id`` is the parent and ``resolved_id`` the child.
+
+.. code-block:: sql
+
+   CREATE TABLE duplicates (
+       original_id     VARCHAR NOT NULL,
+       new_id          VARCHAR PRIMARY KEY
+   );
+
+   CREATE TABLE id_conflicts (
+       raw_id          VARCHAR NOT NULL,
+       resolved_id     VARCHAR NOT NULL,
+       kind            VARCHAR NOT NULL,
+       file_order      BIGINT,
+       detail          VARCHAR
+   );
 
 ----
 
@@ -691,7 +721,7 @@ the end of a strict-mode ingest. All checks are single set-based queries.
    * - INV-12
      - (``full`` only) Re-parsing ``attributes_blob`` for a sample reproduces the normalized ``attributes`` rows — the check that catches escaping bugs
    * - INV-13
-     - ``id_origin='create_unique'`` ⟺ an ``id_conflicts`` row exists; ``duplicates`` is non-empty only under ``merge``
+     - Every ``id_conflicts.resolved_id`` and ``duplicates.new_id`` names a feature that exists, and ``id_origin`` is ``attribute`` or ``autoincrement``
    * - INV-14
      - ``features.file_order`` equals ``MIN(file_order)`` over its segments
 

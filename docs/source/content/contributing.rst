@@ -243,8 +243,9 @@ tests exercise every branch.
 4.4 Test the B-tree fallback path
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-GFFBase auto-picks an R-tree (when DuckDB's spatial extension loads)
-or a multi-column B-tree (everywhere else). The CI matrix tests both:
+``region()`` uses the R-tree when DuckDB's spatial extension loads, and
+otherwise scans the features table (the "B-tree" path, though no index serves
+it). The CI matrix tests both:
 
 .. code-block:: bash
 

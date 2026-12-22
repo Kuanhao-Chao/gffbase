@@ -54,8 +54,8 @@ processes, open with ``FeatureDB(path, read_only=True)``; see
 
 The cookbooks assume ``gffbase`` is on the import path (``pip install gffbase``,
 or ``pip install -e .`` from a checkout) and that DuckDB's spatial extension is
-available -- it downloads on first ingest, and gffbase falls back to a
-B-tree index if that download cannot happen.
+available. DuckDB downloads it on first ingest; when it cannot, gffbase builds
+no R-tree and ``region()`` scans instead, with the same results.
 
 ----
 

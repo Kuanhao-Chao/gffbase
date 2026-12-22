@@ -3,15 +3,15 @@
 GFFBase
 =======
 
-**A genomic-annotation engine built for whole-genome scale: a Rust GFF3/GTF
-parser, DuckDB columnar storage, and a zero-copy PyArrow interface — with the**
-``gffutils`` **API preserved, so most code migrates by changing one import.**
+GFFBase is a genome annotation database for whole-genome GFF3 and GTF files:
+a Rust parser, DuckDB columnar storage and a zero-copy PyArrow interface,
+behind the ``gffutils`` API, so most code migrates by changing one import.
 
-GFFBase reads GFF3 and GTF at whole-genome scale and answers the questions a
-genomics pipeline actually asks — spatial queries over intervals, hierarchy
-walks from gene to transcript to exon, and bulk extraction into Arrow, pandas
-or polars without a Python loop in the middle. The storage engine is DuckDB,
-so a database is one portable file and every query is columnar.
+It answers what a genomics pipeline asks of an annotation: spatial queries
+over intervals, hierarchy walks from gene to transcript to exon, and bulk
+extraction into Arrow, pandas or polars with no Python loop in between. The
+storage engine is DuckDB, so a database is one portable file and every query
+is columnar.
 
 .. image:: https://img.shields.io/pypi/v/gffbase.svg
    :target: https://pypi.org/project/gffbase/
@@ -33,56 +33,56 @@ What you can do with GFFBase
 .. grid:: 1 1 2 2
    :gutter: 3
 
-   .. grid-item-card:: 🧬 Query intervals at genome scale
+   .. grid-item-card:: Query intervals at genome scale
       :link: usage_gallery--3-spatial-queries
       :link-type: ref
 
       Ask for a region and get the features that overlap it, from an R-tree
       index built during ingest.
 
-   .. grid-item-card:: 🌳 Walk the annotation hierarchy
+   .. grid-item-card:: Walk the annotation hierarchy
       :link: usage_gallery--2-standard-relational-queries
       :link-type: ref
 
-      ``children``, ``parents`` and the batched forms, backed by a transitive
-      closure so depth costs nothing at query time.
+      ``children``, ``parents`` and their batched forms read a closure table
+      built at ingest, so a walk to any depth is one lookup.
 
-   .. grid-item-card:: 🔄 Migrate from gffutils
+   .. grid-item-card:: Migrate from gffutils
       :link: content/migration
       :link-type: doc
 
-      The legacy API is preserved surface-for-surface. Most scripts move by
-      changing one import.
+      The ``gffutils`` API is kept, method for method, so most scripts move
+      by changing one import.
 
-   .. grid-item-card:: ⚡ Extract in bulk, without a Python loop
+   .. grid-item-card:: Extract in bulk, without a Python loop
       :link: usage_gallery--5-vectorized-ml-api-the-ones-that-make-gffbase-fast
       :link-type: ref
 
       ``children_batched(format="arrow")`` returns one Arrow table for
       thousands of anchors.
 
-   .. grid-item-card:: 📊 Read the measured numbers
+   .. grid-item-card:: Read the measured numbers
       :link: content/performance
       :link-type: doc
 
-      Head-to-head benchmarks on the canonical human annotations, with the
+      Benchmarks against ``gffutils`` on five human annotations, with the
       machine, versions and commit of each run recorded.
 
-   .. grid-item-card:: 🧰 Work from the command line
+   .. grid-item-card:: Work from the command line
       :link: content/cli
       :link-type: doc
 
       Build, inspect, validate and migrate a database without writing
       Python.
 
-   .. grid-item-card:: 🧹 Read the files real sources publish
+   .. grid-item-card:: Read the files real sources publish
       :link: content/noisy_files
       :link-type: doc
 
       Byte-order marks, CDS-only and AUGUSTUS GTF, Liftoff ids, tar archives,
       truncated gzip: each read as it was meant, and reported.
 
-   .. grid-item-card:: 🎛️ Tune memory and threads
+   .. grid-item-card:: Tune memory and threads
       :link: content/tuning
       :link-type: doc
 
@@ -94,14 +94,13 @@ What you can do with GFFBase
 Measured performance
 --------------------
 
-Every figure below is generated from the committed benchmark artifact, never
-typed in. See :doc:`content/performance` for the full sweep and
-:doc:`content/methodology` for how it was run.
+The table is generated from the committed benchmark results. See
+:doc:`content/performance` for the full sweep and :doc:`content/methodology`
+for how it was run.
 
-**gffbase ingests every corpus faster**, 1.92× to 3.62× against ``gffutils``,
-into a smaller database. Batched extraction, spatial indexing and SQL over the
-whole corpus come on top. ``peak RSS`` is ingest plus exhaustive validation,
-not what the default path costs.
+gffbase ingests each corpus 1.92× to 3.62× faster than ``gffutils``, into a
+smaller database. The ``peak RSS`` column measures ingest followed by a full
+validation, which the default path does not run.
 
 .. BEGIN GENERATED: corpus-table
 
@@ -189,22 +188,28 @@ Install
 Quick start
 -----------
 
-.. docs-test: skip reason="needs the GENCODE v49 corpus"
+gffbase ships a few small annotation files for examples. This one is one gene
+from GENCODE v19:
 
 .. code-block:: python
 
+   import gffbase
    from gffbase import create_db
 
-   with create_db("gencode.v49.annotation.gtf.gz", "gencode.duckdb") as db:
+   path = gffbase.example_filename("gencode-v19.gtf")
+
+   with create_db(path, "gencode.duckdb", force=True) as db:
        # GENCODE ids carry their version.
-       for tx in db.children("ENSG00000139618.19", featuretype="transcript"):
-           print(tx.id, tx.start, tx.end)
+       for tx in db.children("ENSG00000223972.4", featuretype="transcript"):
+           print(tx.id, tx.start, tx.end)          # ENST00000456328.2 11869 14409 ...
 
-       for feature in db.region("chr17:43044295-43125483", featuretype="exon"):
-           print(feature)
+       for exon in db.region("chr1:12000-12700", featuretype="exon"):
+           print(exon.id, exon.start, exon.end)    # exon_1 11869 12227 ...
 
-See :doc:`content/installation` for the supported platforms, and
-:doc:`content/quickstart` for a worked example that runs end to end.
+The same code runs on a whole genome; :doc:`content/datasets` gives the
+GENCODE release the benchmarks use and how to download it. See
+:doc:`content/installation` for the supported platforms, and
+:doc:`content/quickstart` for a longer example.
 
 ----
 
