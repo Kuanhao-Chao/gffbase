@@ -479,6 +479,29 @@ def test_integration_modules_import_without_their_dependency():
     assert plotting.Gene is not None
 
 
+requires_plotting = pytest.mark.skipif(
+    importlib.util.find_spec("pybedtools") is None
+    or importlib.util.find_spec("matplotlib") is None,
+    reason="needs the [plot] extra (pybedtools and matplotlib)",
+)
+
+PLOT_SRC = (
+    "chr1\ts\tgene\t100\t900\t.\t+\t.\tID=g1\n"
+    "chr1\ts\tmRNA\t100\t900\t.\t+\t.\tID=t1;Parent=g1\n"
+    "chr1\ts\tfive_prime_UTR\t100\t199\t.\t+\t.\tID=u5;Parent=t1\n"
+    "chr1\ts\tCDS\t200\t800\t.\t+\t0\tID=c1;Parent=t1\n"
+    "chr1\ts\tthree_prime_UTR\t801\t900\t.\t+\t.\tID=u3;Parent=t1\n"
+)
+
+
+def test_drawing_without_the_plot_extra_says_what_to_install(monkeypatch):
+    import gffbase.contrib.plotting as plotting
+
+    monkeypatch.setattr(plotting, "_HAVE_TRACK", False)
+    with pytest.raises(ImportError, match=r"pip install 'gffbase\[plot\]'"):
+        plotting.Gene(None, "g1")
+
+
 def test_biopython_round_trip_is_exact():
     """`Feature -> SeqFeature -> Feature` must not lose a column.
 
@@ -495,6 +518,14 @@ def test_biopython_round_trip_is_exact():
         original = feature_from_line(line)
         restored = from_seqfeature(to_seqfeature(original))
         assert str(restored) == str(original), strand
+
+
+def test_biopython_integration_without_biopython_says_what_to_install(monkeypatch):
+    import gffbase.biopython_integration as bio
+
+    monkeypatch.setattr(bio, "_HAVE_BIOPYTHON", False)
+    with pytest.raises(ImportError, match=r"pip install 'gffbase\[biopython\]'"):
+        bio.to_seqfeature("chr1\tsrc\tgene\t10\t20\t.\t+\t.\tID=g1")
 
 
 def test_biopython_carries_the_non_seqfeature_columns():

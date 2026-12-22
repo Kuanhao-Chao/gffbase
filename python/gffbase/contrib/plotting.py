@@ -54,8 +54,8 @@ class Gene:
     ):
         if not _HAVE_TRACK:
             raise ImportError(
-                "pybedtools (with matplotlib) is required for gffbase.contrib.plotting; "
-                "install it with `pip install gffbase[pybedtools] matplotlib`"
+                "pybedtools and matplotlib are required for gffbase.contrib.plotting; "
+                "install them with `pip install 'gffbase[plot]'`"
             )
         from gffbase.helpers import asinterval
 

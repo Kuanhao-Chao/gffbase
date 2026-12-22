@@ -233,7 +233,7 @@ def cmd_stats(args) -> int:
     print(f"format      {db.fmt}")
     print(f"mode        {db.mode} (validation={db.validation}, on_error={db.on_error})")
     print(f"schema      v{db._schema_version}")
-    print(f"index       {'R-tree' if db._rtree_built else 'B-tree'}")
+    print(f"index       {'R-tree' if db._rtree_built else 'none'}")
     print()
 
     total = db.count_features_of_type()

@@ -688,6 +688,25 @@ def test_stats_reports_the_shape_of_the_database(tmp_path, capsys):
     assert "compat" in captured
 
 
+@pytest.mark.parametrize("rtree", [True, False], ids=["r-tree", "no-r-tree"])
+def test_stats_names_the_spatial_index_only_when_there_is_one(tmp_path, capsys, monkeypatch, rtree):
+    """Without the R-tree, `region()` filters a scan; no B-tree serves it, so
+    the label says `none` rather than naming an index the database lacks."""
+    if not rtree:
+        monkeypatch.setenv("GFFBASE_TEST_DISABLE_RTREE", "1")
+    out = str(tmp_path / "s.duckdb")
+    db = create_db("chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=g1\n", out, from_string=True)
+    built = db._rtree_built
+    db.close()
+    if rtree and not built:
+        pytest.skip("the spatial extension did not load here")
+
+    code, text, _ = run(capsys, "stats", out)
+    assert code == 0
+    (line,) = [row for row in text.splitlines() if row.startswith("index ")]
+    assert line.split() == ["index", "R-tree" if rtree else "none"]
+
+
 def test_stats_reports_discontinuous_features(tmp_path, capsys):
     """A multipart corpus says so; an ordinary one stays quiet about it."""
     src = tmp_path / "m.gff3"

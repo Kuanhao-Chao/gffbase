@@ -213,6 +213,12 @@ Fixed
   different ``message`` text depending on which parser ran; the fallback now
   writes what the Rust parser writes.
 
+- ``gffbase stats`` **printed** ``index B-tree`` **for a database without an
+  R-tree.** 0.3.0 dropped the multi-column B-tree on ``(seqid, start, end)``,
+  since DuckDB never used it, but the label and several docs pages still
+  described it. Without the R-tree, ``region()`` filters a scan of
+  ``features``; the label now reads ``index none``, and the docs say the same.
+
 .. _changelog--unreleased-testing-and-ci:
 
 Testing and CI
