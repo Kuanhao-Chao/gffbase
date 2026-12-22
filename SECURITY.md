@@ -18,51 +18,44 @@ yet, apply the mitigations in `docs/source/content/advisory_sql_injection.rst`.
 
 ## Reporting a vulnerability
 
-Please **do not** open a public issue for a security problem.
+Please do not open a public issue for a security problem.
 
-Report privately through GitHub's
+Report it through GitHub's
 [private vulnerability reporting](https://github.com/Kuanhao-Chao/gffbase/security/advisories/new),
 or by email to <kuanhao.chao@gmail.com> with `[gffbase security]` in the subject.
 
-Include, as far as you can:
+Include, if you can:
 
-- the gffbase version, Python version, and operating system;
-- whether the compiled `gffbase._native` extension was in use or the pure-Python
-  fallback;
-- a minimal input file or script that reproduces the problem;
-- what you observed and what you expected.
+- the versions of gffbase, Python and the operating system
+- what `gffbase.native_available()` returns
+- a small file or script that shows the problem
+- what happened and what you expected
 
-You should get an acknowledgement within 3 working days and an assessment within
-10. If a fix is warranted we will agree a disclosure date with you, credit you in
-the advisory unless you prefer otherwise, and publish a patched release together
-with a GitHub Security Advisory.
+You should hear back within 3 working days, and get an assessment within 10. If the problem needs a fix, we
+agree on a disclosure date with you, publish the fixed release together with a GitHub Security Advisory, and
+credit you in it unless you prefer otherwise.
 
 ## Scope
 
-gffbase parses untrusted third-party annotation files and executes SQL against a
-DuckDB database. The following are in scope:
+gffbase reads annotation files that may come from anyone, and runs SQL on a DuckDB database. In scope:
 
-- memory-safety faults in the Rust parser (crashes, out-of-bounds reads,
-  unbounded allocation) reachable from a malformed GFF3/GTF input;
-- SQL injection through any public API parameter;
-- path traversal or arbitrary file write via a database path, export path, or
-  `GFFWriter` target;
-- code execution triggered by opening a database file or parsing an input file;
-- denial of service through a small input causing unbounded memory or CPU use.
+- memory errors in the Rust parser that a malformed GFF3 or GTF file can cause, such as crashes,
+  out-of-bounds reads and unbounded allocation
+- SQL injection through any parameter of the public API
+- reading or writing files outside the database path, export path or `GFFWriter` target that was given
+- running code by opening a database or parsing a file
+- a small file that takes unbounded memory or CPU time
 
 Out of scope:
 
-- vulnerabilities in DuckDB, PyArrow, or other dependencies — report those
-  upstream, though we will bump the pin once a fix ships;
-- attacks that require the operator to already have write access to the
-  database file or the Python process;
-- resource use that is proportional to a genuinely large input.
+- vulnerabilities in DuckDB, PyArrow or another dependency. Report those to that project. We raise the
+  minimum version once a fix is out.
+- attacks by someone who can already write to the database file or control the Python process
+- memory and time in proportion to a file that is large
 
 ## A note on `FeatureDB.execute()`
 
-`FeatureDB.execute()` runs arbitrary SQL against the underlying DuckDB
-connection by design. DuckDB can read and write the local filesystem
-(`read_csv`, `COPY … TO`). Passing untrusted strings to `execute()` is
-equivalent to handing over the process, and is not treated as a vulnerability in
-gffbase. Everything *else* that reaches SQL must be parameterized or
-whitelisted, and a failure to do so is in scope.
+`FeatureDB.execute()` runs any SQL you give it, and DuckDB's SQL can read and write local files (`read_csv`,
+`COPY ... TO`). Passing it text from someone you do not trust gives them your process, and that is not a
+vulnerability in gffbase. Every other method has to parameterize or check what reaches SQL, and one that
+does not is in scope.
