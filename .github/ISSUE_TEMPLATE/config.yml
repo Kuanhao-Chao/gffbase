@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Question / "How do I…?"
+  - name: Question
     url: https://github.com/Kuanhao-Chao/gffbase/discussions
-    about: For usage questions and design conversations, please open a Discussion instead of an Issue.
-  - name: Migration help (from gffutils)
-    url: https://github.com/Kuanhao-Chao/gffbase/blob/main/MIGRATION.md
-    about: The Migration Guide covers the common drop-in compatibility questions and the one OLAP/OLTP gotcha.
-  - name: Performance / benchmark questions
-    url: https://khchao.com/gffbase/performance/
-    about: The Performance Comparison document has the full multi-corpus head-to-head numbers and per-corpus root-cause analysis.
+    about: Ask how to do something, or talk through a design.
+  - name: Moving from gffutils
+    url: https://khchao.com/gffbase/content/migration.html
+    about: What stays the same, what differs, and how to change a slow loop.
+  - name: Something fails or is slow
+    url: https://khchao.com/gffbase/content/troubleshooting.html
+    about: Common errors and what to do about them.

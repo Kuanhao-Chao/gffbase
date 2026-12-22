@@ -39,9 +39,9 @@ To try it on one annotation, which takes about 5 minutes for MANE, replace ``--p
 
 Without ``--publish`` the results go to ``benchmarks/out/``, which git ignores. With it they are also
 copied to ``benchmarks/results/06_mega.<platform>.json``, the file the tables are made from. It is
-refused if an annotation is missing, if the rows come from different runs, if the working tree has uncommitted changes, or if a row
-lacks the evidence described below. ``benchmarks/results/06_mega.json`` is an older run on a Mac, kept
-as it was.
+refused if an annotation is missing, if the rows come from different runs, if the working tree has
+uncommitted changes, or if a row lacks the evidence described below. ``benchmarks/results/06_mega.json``
+is an older run on a Mac, kept as it was.
 
 ``python tools/gen_benchmark_tables.py --check`` compares every published table with that file, and so
 does the test suite.
