@@ -652,6 +652,35 @@ def test_a_connection_can_be_coalesced_as_well_as_a_handle(v1_db):
         con.close()
 
 
+def test_coalescing_takes_a_rename_from_the_duplicates_table(tmp_path):
+    """`merge` falls back to renaming rows that differ, and records the
+    rename in `duplicates`; coalescing reads the original id from there."""
+    db = create_db(
+        "##gff-version 3\n"
+        "chr1\trs\tmRNA\t1\t1000\t.\t+\t.\tID=t1\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=cds;Parent=t1\n"
+        "chr1\trs\tCDS\t800\t900\t.\t+\t2\tID=cds;Parent=t1\n",
+        str(tmp_path / "db.duckdb"),
+        from_string=True,
+        merge_strategy="merge",
+    )
+    assert db.conn.execute("SELECT original_id, new_id FROM duplicates").fetchall() == [
+        ("cds", "cds_1")
+    ]
+    assert coalesce_multipart(db) == 1
+    assert [(s.start, s.end) for s in db["cds"].segments] == [(100, 200), (800, 900)]
+    assert [c.id for c in db.children("t1")] == ["cds"]
+
+
+def test_the_cli_says_what_a_migration_applied(v1_db, capsys):
+    from gffbase.cli import main
+
+    assert main(["migrate", str(v1_db)]) == 0
+    err = capsys.readouterr().err
+    assert "schema: 1 -> 2" in err
+    assert "applied: " in err
+
+
 def test_a_connection_to_a_database_without_an_r_tree_is_coalesced_too(tmp_path, monkeypatch):
     """Without the index there is no extension to load first."""
     monkeypatch.setenv("GFFBASE_TEST_DISABLE_RTREE", "1")

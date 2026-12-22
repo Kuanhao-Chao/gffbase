@@ -66,3 +66,44 @@ def test_export_refuses_overwrite(tmp_path):
         export_sqlite(db.conn, str(out))
     # force=True overwrites
     export_sqlite(db.conn, str(out), force=True)
+
+
+def test_a_discontinuous_feature_is_exported_as_gffutils_would_have_built_it(tmp_path):
+    """gffutils cannot hold a discontinuous feature: from the same file,
+    `merge_strategy="create_unique"` gives every line a feature of its own,
+    the first under the shared ID and the next as `<ID>_1`, and records the
+    rename in `duplicates`. The export flattens a fused feature into exactly
+    that, stepping past a generated id the file already uses (`cds1_1` here).
+    Read with sqlite3 alone, so it runs everywhere; the parity tier opens the
+    export with gffutils itself."""
+    gff = (
+        "##gff-version 3\n"
+        "chr1\trs\tgene\t100\t990\t.\t+\t.\tID=g1\n"
+        "chr1\trs\tmRNA\t100\t990\t.\t+\t.\tID=t1;Parent=g1\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=cds1;Parent=t1\n"
+        "chr1\trs\tCDS\t800\t900\t.\t+\t2\tID=cds1;Parent=t1\n"
+        "chr1\trs\tCDS\t950\t990\t.\t+\t0\tID=cds1_1;Parent=t1\n"
+    )
+    db = create_db(gff, ":memory:", from_string=True, mode="strict")
+    assert len(db["cds1"].segments) == 2
+    out = tmp_path / "legacy.db"
+    export_sqlite(db.conn, str(out))
+    con = sqlite3.connect(out)
+    try:
+        cds = con.execute(
+            "SELECT id, start, end, frame FROM features WHERE featuretype = 'CDS' ORDER BY start"
+        ).fetchall()
+        assert cds == [
+            ("cds1", 100, 200, "0"),
+            ("cds1_2", 800, 900, "2"),
+            ("cds1_1", 950, 990, "0"),
+        ]
+        assert con.execute("SELECT idspecid, newid FROM duplicates").fetchall() == [
+            ("cds1", "cds1_2")
+        ]
+        parents = con.execute(
+            "SELECT parent, level FROM relations WHERE child = 'cds1_2' ORDER BY level"
+        ).fetchall()
+        assert parents == [("t1", 1), ("g1", 2)]
+    finally:
+        con.close()

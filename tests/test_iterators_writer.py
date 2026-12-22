@@ -247,3 +247,22 @@ def test_peek_reads_ahead_without_consuming():
     head = it.peek(1)
     assert len(head) == 2  # gffutils' count: n + 1
     assert [f.attributes["ID"] for f in head] == [f.attributes["ID"] for f in list(it)[:2]]
+
+
+def test_peek_past_the_end_returns_what_there_is():
+    everything = list(DataIterator(str(DATA / "simple.gff3")))
+    head = DataIterator(str(DATA / "simple.gff3")).peek(len(everything) + 5)
+    assert [str(f) for f in head] == [str(f) for f in everything]
+
+
+def test_peek_over_a_list_of_features_counts_as_gffutils_does():
+    features = list(DataIterator(str(DATA / "simple.gff3")))[:3]
+    assert DataIterator(features).peek(1) == features[:2]
+
+
+def test_a_transform_may_hand_back_something_other_than_a_feature():
+    """As in gffutils: the iterator yields whatever a transform returns, and
+    drops a record only for a false value. (A database build refuses such a
+    return, since it has to store a feature.)"""
+    tags = list(DataIterator(str(DATA / "simple.gff3"), transform=lambda f: f.featuretype))
+    assert tags == [f.featuretype for f in DataIterator(str(DATA / "simple.gff3"))]

@@ -118,6 +118,12 @@ NOISY = {
         "chr1\tAUGUSTUS\ttranscript\t100\t900\t.\t+\t.\tg1.t1;;\n"
         'chr1\tAUGUSTUS\tCDS\t100\t300\t.\t+\t0\ttranscript_id "g1.t1"; gene_id "g1";\n'
     ),
+    "bare_token_padded": (
+        # A space before the `;`: more than the id and a trailing `;`.
+        "chr1\tAUGUSTUS\tgene\t100\t900\t.\t+\t.\tg1 ;\n"
+        "chr1\tAUGUSTUS\ttranscript\t100\t900\t.\t+\t.\t g1.t1 \n"
+        'chr1\tAUGUSTUS\tCDS\t100\t300\t.\t+\t0\ttranscript_id "g1.t1"; gene_id "g1";\n'
+    ),
     "gtf_without_exons_or_cds": (
         'chr1\tt\tstart_codon\t1\t3\t.\t+\t0\tgene_id "G"; transcript_id "T";\n'
     ),

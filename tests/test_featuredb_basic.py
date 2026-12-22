@@ -94,3 +94,37 @@ def test_all_features_filter_strand(gtf_db):
     neg = list(gtf_db.all_features(strand="-", featuretype="exon"))
     assert len(pos) == 3
     assert len(neg) == 2
+
+
+@pytest.mark.parametrize(
+    ("featuretype", "expected"),
+    [
+        (None, ["t1", "e1", "e2", "c1", "c2"]),
+        ("exon", ["e1", "e2"]),
+        (["exon", "CDS"], ["e1", "e2", "c1", "c2"]),
+        (("mRNA",), ["t1"]),
+    ],
+)
+def test_attribute_search_narrows_by_one_featuretype_or_several(hier_db, featuretype, expected):
+    """`featuretype` narrows `attribute_search` as it does every other query:
+    a name, or a list or tuple of them. Results come in file order."""
+    assert [f.id for f in hier_db.attribute_search("t1", featuretype=featuretype)] == expected
+
+
+@pytest.mark.parametrize("order_by", [[], ()])
+def test_an_empty_order_by_means_file_order(hier_db, order_by):
+    assert [f.id for f in hier_db.all_features(order_by=order_by)] == [
+        f.id for f in hier_db.all_features()
+    ]
+
+
+@pytest.mark.parametrize("bad", [42, 4.5, ["g1"]])
+def test_a_relation_call_on_something_not_an_id_is_a_type_error(hier_db, bad):
+    with pytest.raises(TypeError, match="expected a feature id string or Feature"):
+        list(hier_db.children(bad))
+
+
+def test_a_limit_naming_only_a_sequence_keeps_what_lies_on_it(hier_db):
+    every = [f.id for f in hier_db.children("g1", level=None)]
+    assert [f.id for f in hier_db.children("g1", level=None, limit="chr1")] == every
+    assert list(hier_db.children("g1", level=None, limit="chr2")) == []

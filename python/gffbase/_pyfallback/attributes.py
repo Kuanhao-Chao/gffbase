@@ -117,7 +117,7 @@ def parse_attributes(
 
         decode = local_fmt == "gff3" and not constants.ignore_url_escape_characters
         for v in multi_values:
-            if counter > 2**31 - 1:
+            if counter > 2**31 - 1:  # pragma: no cover - needs 2**31 values for one key
                 raise OverflowError("attribute idx exceeds signed 32-bit INTEGER range")
             decoded = urllib.parse.unquote(v) if decode else v
             pairs.append((key, decoded, counter))

@@ -60,11 +60,11 @@ def merge_attributes(attr1, attr2, numeric_sort: bool = False) -> dict:
 
 
 def example_filename(fn: str) -> str:
-    """Return the absolute path to a packaged example file under ``tests/data``.
+    """Return the absolute path to an example file that ships with gffbase.
 
-    Mirrors the legacy ``gffutils.example_filename`` API. The legacy package
-    shipped fixtures inside the package itself; we point at the test fixtures
-    directory bundled with the source distribution.
+    Mirrors the legacy ``gffutils.example_filename`` API. The files are in
+    ``gffbase/data``, and the ones copied from the gffutils test corpus in
+    ``gffbase/data/upstream``; a source checkout also finds ``tests/data``.
     """
     here = Path(__file__).resolve().parent
     packaged = here / "data"

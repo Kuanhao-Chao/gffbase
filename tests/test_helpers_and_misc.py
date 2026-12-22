@@ -330,3 +330,14 @@ def test_example_filename_names_the_directory_it_searched():
     # The advice that no longer applies must not come back.
     assert "--no-binary" not in message
     assert "checkout" not in message
+
+
+def test_make_query_leaves_out_the_bin_list_for_a_wide_limit():
+    """Above 900 bins the IN list stops helping; the coordinates decide."""
+    from gffbase import helpers
+
+    narrow, _ = helpers.make_query([], limit=("chr1", 1, 1000))
+    wide, _ = helpers.make_query([], limit=("chr1", 1, 250_000_000))
+    assert "features.bin IN" in narrow
+    assert "features.bin IN" not in wide
+    assert "features.start <= ?" in wide

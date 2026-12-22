@@ -407,3 +407,27 @@ def test_a_nul_byte_in_the_path_is_refused_before_anything_is_created(tmp_path, 
     # The truncated path must not exist -- that is the actual vulnerability.
     assert not (tmp_path / "a").exists()
     assert list(tmp_path.glob("*.duckdb")) == []
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_a_missing_database_is_an_error_and_leaves_no_file(tmp_path, read_only):
+    """DuckDB creates a database on connect, so a mistyped path used to become
+    an empty database plus a `CatalogException` from the first query. Opening
+    a path that does not exist raises `FileNotFoundError` saying how to build
+    one, and leaves nothing on disk: not the file, not its `.wal`."""
+    missing = tmp_path / "typo.duckdb"
+    with pytest.raises(FileNotFoundError, match="no such database") as info:
+        FeatureDB(str(missing), read_only=read_only)
+    assert "create_db" in str(info.value)
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def test_an_open_error_that_is_not_about_the_format_is_duckdbs_own(tmp_path):
+    """Only a file from a newer DuckDB is explained as a SchemaVersionError;
+    any other failure to open is passed on as DuckDB raised it."""
+    from gffbase._dbutil import connect
+    from gffbase.exceptions import SchemaVersionError
+
+    with pytest.raises(duckdb.IOException, match="Cannot open file") as info:
+        connect(str(tmp_path / "missing" / "x.duckdb"))
+    assert not isinstance(info.value, SchemaVersionError)

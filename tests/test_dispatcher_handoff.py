@@ -272,6 +272,8 @@ def test_one_overflowing_anchor_sends_the_whole_batch_dynamic(deep_db_max2):
         deep_db_max2._dispatch_relation(level=None, target_id=["leaf", "g"], direction="children")
         is True
     )
+    # An empty batch overflows nothing, and must not reach SQL as `IN ()`.
+    assert deep_db_max2._has_overflow([], "children") is False
     table = deep_db_max2.children_batched(["g", "t4"], level=None, format="arrow")
     by_anchor: dict[str, set] = {}
     anchors = table.column("anchor").to_pylist()

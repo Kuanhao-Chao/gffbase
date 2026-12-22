@@ -356,6 +356,17 @@ def test_a_fatal_error_after_a_recovered_shortage_is_left_alone(tmp_path, later)
     assert info.value is disk_full
 
 
+def test_free_space_is_unknown_when_no_part_of_the_path_exists(monkeypatch):
+    """A temp directory on a drive that does not exist (Windows) leaves no
+    directory to measure; the error then says "unknown free space"."""
+    import os
+
+    from gffbase.ingest import _free_space
+
+    monkeypatch.setattr(os.path, "isdir", lambda path: False)
+    assert _free_space(os.path.join("no", "such", "place")) is None
+
+
 def test_running_out_with_spilling_off_says_so(tmp_path):
     """With `temp_directory` empty DuckDB cannot spill at all, and the error
     has to say that -- not name a directory and a disk that do not exist."""

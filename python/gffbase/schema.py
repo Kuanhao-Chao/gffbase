@@ -176,11 +176,11 @@ CREATE TABLE IF NOT EXISTS duplicates (
     new_id          VARCHAR PRIMARY KEY
 );
 
--- v2, gffbase-native. The full record `duplicates` cannot hold without
--- breaking oracle compatibility: every id resolution, with its reason.
--- `kind` is one of multipart / create_unique / merge / merge_fallback /
--- warning_dropped / replaced / strict_split / gtf_synthesis_split /
--- synthesized_id_spec / parent_cycle.
+-- v2, gffbase-native: the id resolutions `duplicates` cannot record without
+-- breaking oracle compatibility, each with its reason. `kind` is one of
+-- multipart / strict_split / gtf_synthesis_split / synthesized_id_spec /
+-- parent_cycle. `merge_strategy` records nothing here: as in gffutils, only
+-- its merge -> create_unique fallback leaves a row, in `duplicates`.
 CREATE TABLE IF NOT EXISTS id_conflicts (
     raw_id          VARCHAR NOT NULL,
     resolved_id     VARCHAR NOT NULL,
@@ -218,10 +218,9 @@ UNION ALL
 """
 
 
-# Post-load index DDL. Built only after bulk insert + closure materialization,
-# Note: B-tree on `(seqid, start, end)` is the universal
-# fallback; the R-tree (if the spatial extension loads) is added separately in
-# `ingest.py::_build_rtree`.
+# Without the R-tree, which `ingest.py::_build_rtree` adds when the spatial
+# extension loads, `region()` filters a scan of `features`; no index below
+# serves it (see POST_LOAD_INDEXES).
 # `features.id` becomes the primary key once the bulk load is in, not while it
 # runs. Maintaining the key's index row by row made appending Arrow batches
 # the largest ingest stage and grow faster than the file (GENCODE: 283 of

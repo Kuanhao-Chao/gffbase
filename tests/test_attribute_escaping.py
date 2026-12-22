@@ -452,3 +452,8 @@ def test_split_keyvals_round_trips_through_reconstruct(case):
 
     parsed, dialect = _split_keyvals(case["str"])
     assert _reconstruct(dict(parsed), dialect, keep_order=True) == (case["ok"] or case["str"])
+
+
+def test_a_key_whose_only_value_is_empty_is_written_bare():
+    """As gffutils writes it: a `Note` holding one empty value is `Note`."""
+    assert _reconstruct({"ID": ["g1"], "Note": [""]}, dict(ORACLE_DEFAULT_DIALECT)) == "ID=g1;Note"

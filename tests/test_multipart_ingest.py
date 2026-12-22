@@ -862,3 +862,24 @@ def test_an_attributes_definition_it_cannot_rewrite_falls_back_to_the_delete(
     assert con.execute(rows).fetchall() == kept
     assert con.execute(_ATTRIBUTES_SQL).fetchall() == before_sql
     assert (con.execute(oid).fetchone() != before_oid) is recognised
+
+
+def test_fusion_leaves_rows_alone_when_the_options_keep_duplicates_apart():
+    """`create_unique` renames duplicates but leaves them sharing a `raw_id`,
+    which is what fusion groups on. Called with options that do not fuse,
+    `resolve_multipart` must fuse nothing."""
+    from gffbase._options import IngestOptions
+    from gffbase.ingest import resolve_multipart
+
+    db = create_db(
+        "chr1\tt\tCDS\t1\t10\t.\t+\t0\tID=dup\nchr1\tt\tCDS\t20\t30\t.\t+\t0\tID=dup\n",
+        ":memory:",
+        from_string=True,
+        merge_strategy="create_unique",
+    )
+    rows = 'SELECT id, raw_id, start, "end" FROM features ORDER BY id'
+    before = db.conn.execute(rows).fetchall()
+    assert [r[:2] for r in before] == [("dup", "dup"), ("dup_1", "dup")]
+    options = IngestOptions(merge_strategy="create_unique")
+    assert resolve_multipart(db.conn, options, {}, has_spatial=False) == 0
+    assert db.conn.execute(rows).fetchall() == before

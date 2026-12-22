@@ -763,3 +763,24 @@ def test_the_traceback_is_there_when_asked_for(tmp_path, monkeypatch):
 
     with pytest.raises(EmptyInputError):
         main(["create", str(tmp_path / "empty.gff3"), "--output", str(tmp_path / "o.duckdb")])
+
+
+def test_an_interrupt_exits_130_with_one_line(db_path, capsys, monkeypatch):
+    from gffbase import cli
+
+    def interrupted(args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "cmd_stats", interrupted)
+    assert run(capsys, "stats", db_path) == (130, "", "gffbase: interrupted\n")
+
+
+def test_stats_on_a_database_with_nothing_left_in_it(tmp_path, capsys):
+    path = str(tmp_path / "empty.duckdb")
+    db = create_db("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n", path, from_string=True)
+    db.delete("g1")
+    db.close()
+    code, out, err = run(capsys, "stats", path)
+    assert code == 0, err
+    assert "features    0" in out
+    assert "sequences   0" in out

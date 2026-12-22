@@ -50,6 +50,15 @@ def test_interfeatures_yields_gaps(hier_db):
     assert inters[0].end == 499
 
 
+def test_interfeatures_finds_no_gap_between_two_sequences(hier_db):
+    """Features on different sequences have no gap between them; only the
+    pair on chr2 does."""
+    feats = [_feat(start=100, end=200), _feat(seqid="chr2", start=500, end=600)]
+    feats.append(_feat(seqid="chr2", start=800, end=900))
+    gaps = list(hier_db.interfeatures(feats, new_featuretype="intergenic"))
+    assert [(g.seqid, g.start, g.end) for g in gaps] == [("chr2", 601, 799)]
+
+
 def test_interfeatures_skips_zero_length_gaps(hier_db):
     f1 = Feature(seqid="chr1", start=1, end=10, dialect={"fmt": "gff3"}, attributes={"ID": "a"})
     f2 = Feature(seqid="chr1", start=11, end=20, dialect={"fmt": "gff3"}, attributes={"ID": "b"})
@@ -157,6 +166,84 @@ def test_merge_with_custom_criteria(hier_db):
     assert len(out_relaxed) == 1
 
 
+def _feat(seqid="chr1", featuretype="exon", start=1, end=10, strand="+", frame=".", source="s"):
+    return Feature(
+        seqid=seqid,
+        source=source,
+        featuretype=featuretype,
+        start=start,
+        end=end,
+        strand=strand,
+        frame=frame,
+        dialect={"fmt": "gff3"},
+    )
+
+
+def _exons_only(acc, cur, components):
+    """A criterion that refuses a feature outright: only exons merge."""
+    return cur.featuretype == "exon"
+
+
+def test_merge_takes_a_single_criterion_as_well_as_a_sequence(hier_db):
+    feats = [_feat(start=1, end=10), _feat(start=5, end=20)]
+    (merged,) = hier_db.merge(feats, merge_criteria=mc.overlap_end_inclusive)
+    assert (merged.start, merged.end) == (1, 20)
+
+
+def test_a_feature_that_fails_its_own_criteria_passes_through_alone(hier_db):
+    """A feature its own criteria refuse never opens a run, wherever it falls:
+    first in the input, or as the feature that ended the previous run. Were
+    it to open one, the exon after the CDS here would merge into it."""
+    criteria = (mc.seqid, mc.overlap_end_inclusive, _exons_only)
+    exon1 = _feat(start=100, end=200)
+    cds = _feat(featuretype="CDS", start=150, end=250)
+    exon2 = _feat(start=240, end=400)
+    for feats in ([cds, exon2], [exon1, cds, exon2]):
+        out = list(hier_db.merge(feats, merge_criteria=criteria))
+        assert [(f.featuretype, f.start, f.end) for f in out] == [
+            (f.featuretype, f.start, f.end) for f in feats
+        ]
+        assert all(f.children == () for f in out)
+
+
+def test_a_merge_of_features_that_disagree_says_so(hier_db):
+    """Where the components disagree the merged feature does not keep the
+    first one's value: the seqids are listed, strand and frame become `.`
+    and the type becomes `sequence_feature`. The sources are joined, and both
+    ends extend, so the input need not be sorted by start."""
+    feats = [
+        _feat(seqid="chr1", featuretype="CDS", start=50, end=80, strand="+", frame="0", source="b"),
+        _feat(
+            seqid="chr2", featuretype="exon", start=10, end=60, strand="-", frame="1", source="a"
+        ),
+    ]
+    (merged,) = hier_db.merge(feats, merge_criteria=lambda acc, cur, components: True)
+    assert (merged.seqid, merged.strand, merged.frame) == ("chr1,chr2", ".", ".")
+    assert (merged.featuretype, merged.source) == ("sequence_feature", "a,b")
+    assert (merged.start, merged.end) == (10, 80)
+    assert [c.start for c in merged.children] == [50, 10]
+    # The caller's features are left as they were.
+    assert (feats[0].seqid, feats[0].start, feats[0].strand) == ("chr1", 50, "+")
+
+
+def test_merge_all_reads_an_empty_featuretype_list_as_no_filter():
+    """An empty `featuretypes_groups` used to merge nothing and return [];
+    gffutils reads it as "no featuretype filter"."""
+    from gffbase import example_filename
+
+    def run(groups):
+        db = create_db(example_filename("hierarchy.gff3"), ":memory:")
+        merged = sorted(
+            (f.featuretype, f.start, f.end) for f in db.merge_all(featuretypes_groups=groups)
+        )
+        stored = sorted((f.id, f.start, f.end) for f in db.all_features())
+        db.close()
+        return merged, stored
+
+    assert run(()) == run((None,))
+    assert run(())[0]
+
+
 def test_merge_all_returns_list(hier_db):
     out = hier_db.merge_all(featuretypes_groups=("exon",))
     assert isinstance(out, list)
@@ -213,6 +300,34 @@ def test_create_splice_sites(hier_db):
         }
     # All left sites precede all right sites.
     assert len({f.featuretype for f in sites[: len(sites) // 2]}) <= 1
+
+
+@pytest.mark.parametrize(
+    ("strand", "left", "right"),
+    [
+        ("+", "five_prime_cis_splice_site", "three_prime_cis_splice_site"),
+        ("-", "three_prime_cis_splice_site", "five_prime_cis_splice_site"),
+        (".", "splice_site", "splice_site"),
+    ],
+)
+def test_splice_sites_are_typed_by_the_transcripts_strand(strand, left, right):
+    """An intron's donor (5') site is at its 5' end in the transcript: its left
+    end on the plus strand, its right end on the minus strand. Unstranded,
+    neither end can be named. The sites are the intron's first two and last
+    two bases."""
+    gff = (
+        "##gff-version 3\n"
+        f"chr1\ts\tgene\t100\t1000\t.\t{strand}\t.\tID=g\n"
+        f"chr1\ts\tmRNA\t100\t1000\t.\t{strand}\t.\tID=t;Parent=g\n"
+        f"chr1\ts\texon\t100\t200\t.\t{strand}\t.\tID=e1;Parent=t\n"
+        f"chr1\ts\texon\t500\t600\t.\t{strand}\t.\tID=e2;Parent=t\n"
+    )
+    db = create_db(gff, ":memory:", from_string=True)
+    sites = list(db.create_splice_sites(grandparent_featuretype="gene"))
+    assert [(f.featuretype, f.start, f.end, f.strand) for f in sites] == [
+        (left, 201, 202, strand),
+        (right, 498, 499, strand),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +532,17 @@ def test_children_bp_with_merge_dedupe(hier_db):
     bp_merge = hier_db.children_bp("t1", child_featuretype="exon", merge=True)
     # Non-overlapping exons: merge doesn't shrink total bp.
     assert bp_merge == bp_no_merge
+
+
+def test_children_bp_refuses_keywords_it_does_not_take(hier_db):
+    """gffutils removed `ignore_strand` because it gave the wrong answer, and
+    dropping it silently would return a number that looks right. Both
+    libraries refuse it with the same message; any other unknown keyword is a
+    TypeError naming it."""
+    with pytest.raises(ValueError, match="'ignore_strand' has been deprecated"):
+        hier_db.children_bp("t1", ignore_strand=True)
+    with pytest.raises(TypeError, match="featuretype"):
+        hier_db.children_bp("t1", featuretype="exon")
 
 
 def test_iter_by_parent_childs(hier_db):
@@ -638,6 +764,76 @@ def test_add_relation_with_callbacks(hier_db):
     child = hier_db["cb"]
     hier_db.add_relation(parent, child, parent_func=parent_cb, child_func=child_cb)
     assert seen.get("parent_called") and seen.get("child_called")
+
+
+def test_a_relation_callback_that_returns_a_feature_has_it_written_back(hier_db):
+    """`parent_func` and `child_func` get `(parent, child)`, and a feature
+    either returns is written back: the gffutils idiom of stamping the
+    parent's id on the child. Writing back an emptied attribute set empties
+    it in the database too."""
+
+    def assign_child(parent, child):
+        child.attributes["transcript_id"] = [parent.id]
+        return child
+
+    def tag_parent(parent, child):
+        parent.attributes["shared_exon"] = [child.id]
+        return parent
+
+    hier_db.add_relation("t1", "e3", parent_func=tag_parent, child_func=assign_child)
+    assert hier_db["e3"].attributes["transcript_id"] == ["t1"]
+    assert hier_db["t1"].attributes["shared_exon"] == ["e3"]
+    assert "e3" in [c.id for c in hier_db.children("t1", level=1)]
+
+    def clear(parent, child):
+        child.attributes = {}
+        return child
+
+    hier_db.add_relation("t2", "e1", child_func=clear)
+    assert dict(hier_db["e1"].attributes) == {}
+    assert not hier_db.validate().violations
+
+
+def test_a_merged_feature_gets_an_id_no_feature_has():
+    """A merge names its result `<featuretype>_<n>`, stepping past an id the
+    file already uses."""
+    db = create_db(
+        "##gff-version 3\n"
+        "chr1\ts\texon\t100\t200\t.\t+\t.\tID=exon_1\n"
+        "chr1\ts\texon\t150\t300\t.\t+\t.\tID=exon_b\n",
+        ":memory:",
+        from_string=True,
+    )
+    (merged,) = db.merge(list(db.features_of_type("exon", order_by="start")))
+    assert merged.id == "exon_2"
+    assert [c.id for c in merged.children] == ["exon_1", "exon_b"]
+
+
+def test_inserting_on_a_new_sequence_gives_it_a_band_of_its_own(hier_db):
+    """`_insert` -- gffutils' private API, which `merge_all` also uses -- on a
+    seqid the database has not seen. Every sequence has a band of its own in
+    `seqid_map`, which the R-tree's boxes are built on, so a new one needs a
+    new band: on the first chromosome's, `region()` there would see it."""
+    before = dict(hier_db.conn.execute("SELECT seqid, seqid_y FROM seqid_map").fetchall())
+    on_chr1 = sorted(f.id for f in hier_db.region(("chr1", 150, 160)))
+    hier_db._insert(
+        Feature(
+            seqid="chrNew",
+            source="s",
+            featuretype="gene",
+            start=150,
+            end=160,
+            strand="+",
+            id="newgene",
+            attributes={"ID": ["newgene"]},
+        )
+    )
+    bands = dict(hier_db.conn.execute("SELECT seqid, seqid_y FROM seqid_map").fetchall())
+    assert set(bands) == set(before) | {"chrNew"}
+    assert bands["chrNew"] not in before.values()
+    assert [f.id for f in hier_db.region(("chrNew", 150, 160))] == ["newgene"]
+    assert sorted(f.id for f in hier_db.region(("chr1", 150, 160))) == on_chr1
+    assert not hier_db.validate().violations
 
 
 def test_inserting_anything_but_a_feature_is_a_type_error_and_writes_nothing(hier_db):

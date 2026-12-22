@@ -825,3 +825,51 @@ def test_the_documented_fields_are_the_document_s_fields():
     section = page.split(".. _cli--validate-json:", 1)[1].split(".. _cli--", 1)[0]
     documented = re.findall(r"^   \* - ``(\w+)``$", section, re.M)
     assert documented == DOCUMENT_FIELDS
+
+
+@pytest.mark.parametrize("sample", [-1, 1.5, "10"])
+def test_a_sample_that_is_not_a_count_is_refused(sample):
+    db = create_db("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n", ":memory:", from_string=True)
+    with pytest.raises(ValueError, match="sample must be a non-negative integer or None"):
+        validate_db(db, level="full", sample=sample)
+
+
+def _chain_db():
+    return create_db(
+        "chr1\ts\tgene\t1\t900\t.\t+\t.\tID=g1\n"
+        "chr1\ts\tmRNA\t1\t900\t.\t+\t.\tID=t1;Parent=g1\n"
+        "chr1\ts\texon\t1\t90\t.\t+\t.\tID=e1;Parent=t1\n",
+        ":memory:",
+        from_string=True,
+    )
+
+
+def test_without_a_recorded_depth_the_closure_is_checked_as_deep_as_it_goes():
+    """A database from before `max_depth` was recorded: INV-11 recomputes
+    the closure as deep as the stored one goes, and finds it right."""
+    db = _chain_db()
+    db.conn.execute("DELETE FROM meta WHERE key = 'max_depth'")
+    report = validate_db(db, level="full", sample=None)
+    assert report.ok, report.errors
+    assert any(c.startswith("INV-11 ") for c in report.checked)
+
+
+def test_a_check_that_cannot_run_is_a_violation_not_an_exception():
+    db = _chain_db()
+    db.conn.execute("UPDATE meta SET value = 'deep' WHERE key = 'max_depth'")
+    report = validate_db(db, level="full", sample=None)
+    (failed,) = [v for v in report.violations if v.detail.startswith("check could not run")]
+    assert failed.invariant.startswith("INV-11")
+    assert "invalid literal for int()" in failed.detail
+
+
+def test_a_fast_check_that_cannot_run_is_a_violation_too():
+    """A table a check reads is gone: the report says so for each such check
+    and runs the others."""
+    db = _chain_db()
+    db.conn.execute("DROP TABLE edges")
+    report = validate_db(db)
+    failed = [v for v in report.violations if v.detail.startswith("check could not run")]
+    assert failed
+    assert all("edges" in v.detail for v in failed)
+    assert report.checked

@@ -1531,8 +1531,6 @@ def _resolve_deferred_duplicates(con, deferred, options, autoinc, builder, seqid
 
     Returns the (original_id, new_id) pairs to record in `duplicates`.
     """
-    if not deferred:
-        return []
     ids = list(dict.fromkeys(fid for fid, _feat, _order in deferred))
 
     if options.merge_strategy == "replace":
@@ -2737,7 +2735,9 @@ def _effective_gtf_subfeature(con, subfeature: str, options) -> str:
     does have CDS rows, as gene predictors write (AUGUSTUS without UTRs,
     GeneMark). gffutils infers nothing from such a file, so every CDS stays an
     orphan; gffbase infers the transcripts from the CDS rows instead. Only the
-    default is overridden: an explicit `gtf_subfeature` is honoured as given.
+    default is overridden: a `gtf_subfeature` other than `"exon"` is honoured
+    as given. An explicit `"exon"` cannot be told from the default, so it
+    gets the CDS fallback too.
     """
     if subfeature != "exon" or options.gtf_subfeature != "exon":
         return subfeature
@@ -2902,7 +2902,7 @@ def _write_meta(
     *,
     rtree_built: bool = False,
     max_depth: int = DEFAULT_MAX_DEPTH,
-    resolved_mode: ResolvedMode | None = None,
+    resolved_mode: ResolvedMode,
 ):
     import json
 
@@ -2924,19 +2924,18 @@ def _write_meta(
         ("closure_max_depth", str(closure_max_depth)),
         ("n_multipart", str(int(n_multipart))),
     ]
-    if resolved_mode is not None:
-        # How this database was BUILT. Nothing recorded it before, so a file on
-        # disk could not say whether it had been through the compat or the
-        # strict pipeline -- which matters for reproducibility, for reading a
-        # validation report, and for the derived-feature `source` string, which
-        # differs by mode. `meta` is key/value, so this is additive and needs no
-        # schema version bump; a database written before this lands simply has
-        # no `mode` key and reads back as `compat`, which is what it was.
-        rows.extend(
-            [
-                ("mode", resolved_mode.mode),
-                ("validation", resolved_mode.validation),
-                ("on_error", resolved_mode.on_error),
-            ]
-        )
+    # How this database was BUILT. Nothing recorded it before, so a file on
+    # disk could not say whether it had been through the compat or the strict
+    # pipeline -- which matters for reproducibility, for reading a validation
+    # report, and for the derived-feature `source` string, which differs by
+    # mode. `meta` is key/value, so this is additive and needs no schema
+    # version bump; a database written before this lands simply has no `mode`
+    # key and reads back as `compat`, which is what it was.
+    rows.extend(
+        [
+            ("mode", resolved_mode.mode),
+            ("validation", resolved_mode.validation),
+            ("on_error", resolved_mode.on_error),
+        ]
+    )
     con.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", rows)

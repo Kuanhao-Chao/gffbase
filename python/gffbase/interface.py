@@ -22,8 +22,8 @@ from an on-disk ``.duckdb`` file) and exposes the legacy public surface.
 Two routing decisions are made dynamically:
 
 * ``region()`` dispatches to an R-tree-backed query when ``meta.rtree_built``
-  is true, otherwise to the multi-column B-tree path. Both queries are
-  semantically identical; only the planner choice differs.
+  is true, and otherwise filters a scan of ``features`` (the "B-tree path" of
+  the tests, though no index serves it). Both return the same features.
 * ``children()`` / ``parents()`` read from the materialized closure table
   when the requested ``level`` lies within ``meta.max_depth``, and fall back
   to a dynamic recursive CTE when a deeper traversal is requested.
@@ -357,9 +357,9 @@ class _Chunk:
 
     __slots__ = ("ids", "orders", "pos", "windows")
 
-    def __init__(self, ids: list[str], orders: list | None = None):
+    def __init__(self, ids: list[str], orders: list):
         self.ids = ids
-        #: Each id's `file_order`, when the chunk came from feature rows.
+        #: Each id's `file_order`.
         self.orders = orders
         self.pos = {fid: n for n, fid in enumerate(ids)}
         self.windows: dict = {}
@@ -374,8 +374,6 @@ class _Chunk:
         whatever the span misses is looked up by id.
         """
         orders = self.orders
-        if orders is None:
-            return None
         run = orders[start : stop + 1]
         if any(o is None for o in run) or any(a >= b for a, b in zip(run, run[1:], strict=False)):
             return None
@@ -600,7 +598,7 @@ class FeatureDB:
         # functions (ST_Intersects, ST_MakeEnvelope, …) must be loaded into
         # the current connection — they are NOT auto-loaded by DuckDB just
         # because the index exists. If the load fails (offline HPC node, etc),
-        # gracefully fall back to the multi-column B-tree path.
+        # fall back to the scan path, which returns the same features.
         if self._rtree_built:
             try:
                 self.conn.execute("LOAD spatial")
@@ -1385,11 +1383,10 @@ class FeatureDB:
             False (default) returns anything that OVERLAPS the interval; True
             returns only features contained entirely within it.
 
-        Which index answers the query is chosen here, not by the caller: an
-        R-tree when one was built and the interval is fully specified, the
-        multi-column B-tree otherwise. The two are semantically identical --
-        `tests/test_spatial_parity.py` asserts they return the same features --
-        so this is a planner decision, not a behavioural one.
+        The R-tree answers the query when one was built and the interval is
+        fully specified; otherwise a scan of `features` does. Both return the
+        same features (`tests/test_spatial_parity.py` checks it), so the choice
+        changes only the speed.
 
         A feature with no coordinates (a GFF row carrying `.` in columns 4 and
         5) is not in coordinate space and is never returned.
@@ -3102,7 +3099,6 @@ class FeatureDB:
 
         accum: Feature | None = None
         components: list[Feature] = []
-        last_id: str | None = None
 
         for f in _with_coordinates(features):
             if accum is None:
@@ -3111,7 +3107,7 @@ class FeatureDB:
                 # run with it. Without this pre-pass such a feature was
                 # silently accumulated into the next run.
                 if all(pred(f, f, components) for pred in merge_criteria):
-                    accum, components, last_id = f, [f], None
+                    accum, components = f, [f]
                 else:
                     yield _finalize_merge(f, no_children)
                 continue
@@ -3123,22 +3119,21 @@ class FeatureDB:
                     components.append(accum)
                 else:
                     yield _finalize_merge(accum, no_children)
-                    accum, last_id = f, None
+                    accum = f
                     continue
 
             if not all(pred(accum, f, components) for pred in merge_criteria):
                 yield _finalize_merge(accum, components)
-                accum, components, last_id = f, [], None
+                accum, components = f, []
                 continue
 
             if len(components) == 1:
                 # About to merge for real, so stop mutating the caller's
                 # feature and take a copy with an identity of its own.
                 accum = self._clone_for_merge(accum)
-                if not last_id:
-                    last_id = self._next_autoincrement_id(accum.featuretype)
-                accum.id = last_id
-                accum.attributes["ID"] = last_id
+                new_id = self._next_autoincrement_id(accum.featuretype)
+                accum.id = new_id
+                accum.attributes["ID"] = new_id
             components.append(f)
 
             # Ambiguity flags: where the components disagree, say so rather
@@ -3740,9 +3735,7 @@ class FeatureDB:
     _WINDOW_FIRST = 32
     _WINDOW_MAX = 1024
 
-    def _enter_chunk(
-        self, ids: list[str], previous: _Chunk | None, orders: list | None = None
-    ) -> _Chunk:
+    def _enter_chunk(self, ids: list[str], previous: _Chunk | None, orders: list) -> _Chunk:
         """Record a stream's newly fetched chunk as live, retiring its last."""
         self._leave_chunk(previous)
         chunk = _Chunk(ids, orders)

@@ -122,6 +122,15 @@ CASES = {
         "chr1\tt\tgene\t60\t69\t.\t+\t.\tID=X\n"
         "chr1\tt\tgene\t80\t89\t.\t+\t.\tID=X_3\n"
     ),
+    "a_taken_id_beyond_the_headroom": "".join(
+        f"chr1\tt\tCDS\t{i * 10 + 1}\t{i * 10 + 5}\t.\t+\t0\tID=cds1\n" for i in range(40)
+    )
+    + "".join(f"chr1\tt\tgene\t{i}\t{i}\t.\t+\t.\tID=cds1_{i}\n" for i in [*range(20, 45), 58]),
+    "several_ids_duplicated": "".join(
+        f"chr1\tt\tgene\t{i * 100 + 1}\t{i * 100 + 50 + k}\t.\t+\t.\tID=g{i};Note=n{k}\n"
+        for k in range(2)
+        for i in range(5)
+    ),
     "escaped_merged_value": (
         "chr1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1;Note=first%3Bsemi\n"
         "chr1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1;Note=second\n"
@@ -152,3 +161,34 @@ def test_bulk_matches_row_by_row_on_hard_cases(case, kwargs, monkeypatch, tmp_pa
     path = tmp_path / ("in.gtf" if case == "gtf" else "in.gff3")
     path.write_text(CASES[case])
     _agree(str(path), kwargs, monkeypatch)
+
+
+@pytest.mark.parametrize("strategy", ["merge", "replace", "create_unique"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "merge_same_and_different",
+        "rename_collides_with_literal_ids",
+        "a_taken_id_beyond_the_headroom",
+        "several_ids_duplicated",
+    ],
+)
+def test_batch_boundaries_do_not_change_the_result(case, strategy, monkeypatch, tmp_path):
+    """Renamed and replaced rows are written in batches; with a batch of two,
+    every boundary is crossed and the database must come out the same."""
+    path = tmp_path / "in.gff3"
+    path.write_text(CASES[case])
+    kwargs = {"merge_strategy": strategy}
+    whole = _build(str(path), kwargs, ingest._resolve_deferred_duplicates, monkeypatch)
+    assert not isinstance(whole, Exception), whole
+    monkeypatch.setattr(ingest, "DEFAULT_BATCH_SIZE", 2)
+    assert _build(str(path), kwargs, ingest._resolve_deferred_duplicates, monkeypatch) == whole
+
+
+def test_a_merged_feature_with_no_attributes_keeps_an_empty_column_9(tmp_path):
+    path = tmp_path / "in.gff3"
+    path.write_text("chr1\tt\tgene\t1\t500\t.\t+\t.\t.\n" * 2)
+    options = IngestOptions(merge_strategy="merge", id_spec=lambda f: "same")
+    con, _stats = ingest.from_file(str(path), ":memory:", options=options)
+    assert con.execute("SELECT id, attributes_blob FROM features").fetchall() == [("same", b".")]
+    assert scalar(con, "SELECT COUNT(*) FROM attributes") == 0
