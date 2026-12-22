@@ -236,6 +236,8 @@ gffbase-only commands
 How a database was built, how many features it holds of each type, and on which
 sequences:
 
+.. docs-test: rtree
+
 .. code-block:: bash
 
    gffbase stats annotations.duckdb

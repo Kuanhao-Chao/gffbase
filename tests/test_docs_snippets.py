@@ -63,6 +63,11 @@ Directives:
     it in the dedicated ``pandas_docs`` gate, where ``gffbase[pandas]`` is an
     explicit dependency. A missing pandas install is a failure in that gate.
 
+``rtree``
+    What the block prints depends on there being an R-tree. It is skipped where
+    none can be built: without the spatial extension, or with
+    ``GFFBASE_TEST_DISABLE_RTREE`` set.
+
 ``corpus key="..."``
     The block reads a real annotation: one of the pinned corpora in
     `benchmarks/corpora.py`, named by its key. It runs under ``-m corpus``, in a
@@ -99,6 +104,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import duckdb
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -264,10 +270,12 @@ def _all_snippets() -> list[Snippet]:
 
 
 ALL_SNIPPETS = _all_snippets()
-RUNNABLE = [s for s in ALL_SNIPPETS if s.lang == "python" and s.verb in {"run", "isolated"}]
+RUNNABLE = [
+    s for s in ALL_SNIPPETS if s.lang == "python" and s.verb in {"run", "isolated", "rtree"}
+]
 PANDAS_SNIPPETS = [s for s in ALL_SNIPPETS if s.lang == "python" and s.verb == "pandas"]
 SHELL_RUNNABLE = [
-    s for s in ALL_SNIPPETS if s.lang in SHELL_LANGS and s.verb in {"run", "isolated"}
+    s for s in ALL_SNIPPETS if s.lang in SHELL_LANGS and s.verb in {"run", "isolated", "rtree"}
 ]
 CORPUS_SNIPPETS = [s for s in ALL_SNIPPETS if s.verb == "corpus"]
 
@@ -355,6 +363,13 @@ def _corpus_file(key: str) -> Path:
     return path
 
 
+def _require_rtree(snippet: Snippet) -> None:
+    from gffbase.ingest import _rtree_disabled_by_env, _try_load_spatial
+
+    if _rtree_disabled_by_env() or not _try_load_spatial(duckdb.connect()):
+        pytest.skip(f"{snippet.id} shows the output for a database with an R-tree")
+
+
 def _link_corpus(snippet: Snippet, cwd: Path) -> None:
     """Make the corpus a `corpus` block reads appear in its working directory
     under its own filename, as it would for a reader who downloaded it."""
@@ -378,6 +393,8 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
     raises. Fix the documentation, or mark the block with a reason if it
     genuinely cannot run against a 400-byte fixture.
     """
+    if snippet.verb == "rtree":
+        _require_rtree(snippet)
     if snippet.verb == "isolated":
         monkeypatch.chdir(tmp_path)
         namespace = _namespace()
@@ -581,6 +598,8 @@ def test_a_shell_example_that_only_uses_gffbase_is_allowed(code):
 def test_documentation_shell_example_runs(snippet: Snippet, tmp_path, tmp_path_factory):
     """A shell example runs, in its page's working directory, and prints what
     the page says it prints."""
+    if snippet.verb == "rtree":
+        _require_rtree(snippet)
     cwd = (
         tmp_path if snippet.verb == "isolated" else _page_cwd(snippet, tmp_path_factory, _PAGE_CWD)
     )
@@ -623,7 +642,7 @@ def test_every_skip_states_a_reason():
 
 def test_every_directive_is_recognised():
     """Catch a typo'd directive, which would otherwise silently mean `run`."""
-    known = {"run", "skip", "isolated", "pandas", "corpus"}
+    known = {"run", "skip", "isolated", "pandas", "corpus", "rtree"}
     unknown = [(s.id, s.verb) for s in ALL_SNIPPETS if s.verb not in known]
     assert not unknown, f"unrecognised docs-test directives: {unknown}"
 

@@ -390,14 +390,14 @@ build ends with it. ``level="full"`` adds the last two checks below, which take 
 .. code-block:: python
 
    report = gffbase.validate_db(db, level="full")
-   print(report.ok, len(report.checked), report.violations)
+   print(report.ok, report.violations)
    db.close()
 
 .. docs-test: skip reason="console output of the block above"
 
 .. code-block:: text
 
-   True 19 []
+   True []
 
 An error means that queries can give wrong answers. A warning describes something that real files
 contain.
@@ -432,7 +432,7 @@ contain.
      - pieces of one feature that overlap
    * - ``INV-8``
      - error
-     - ``bbox`` that differs from the coordinates
+     - ``bbox`` that differs from the coordinates (checked if there is an R-tree)
    * - ``INV-9``
      - error
      - a sequence with no row in ``seqid_map``, or with another band there

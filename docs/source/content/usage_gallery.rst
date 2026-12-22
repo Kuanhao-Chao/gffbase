@@ -784,13 +784,13 @@ methods return a row per segment with ``explode_segments=True``:
 .. code-block:: python
 
    report = db.validate(level="full")
-   print(report.ok, len(report.checked_ids), report.errors, report.warnings)
+   print(report.ok, report.errors, report.warnings)
 
 .. docs-test: skip reason="console output of the block above"
 
 .. code-block:: text
 
-   True 19 [] []
+   True [] []
 
 An error is a broken invariant. A warning is something legal but suspect in the data.
 ``gffbase validate`` does the same in a shell.
