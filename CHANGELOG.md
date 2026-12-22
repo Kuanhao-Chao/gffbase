@@ -222,13 +222,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   job runs the suite on DuckDB's newest preview build. When the weekly run
   fails, it opens a GitHub issue, or comments on the one already open.
 - **GitHub Actions moved to their Node 24 versions,** still pinned by commit.
+- **Every documentation example runs in the test suite,** shell commands included, and the output printed
+  under one has to match. 64 Python examples used to be skipped; 8 are now, each with its reason.
+- **The spatial benchmark samples the same regions on every run.** It drew them, with a fixed seed, from a
+  list whose order DuckDB does not fix, so two runs of the same file timed different queries.
 
 ### Documentation
 
-- **Performance** explains why a loop that issues one statement per call is
-  slower under DuckDB 2: planning, binding included, and the optimizer cost
-  about twice what they do under DuckDB 1.5, per statement. It also says what
-  to do instead.
+- **A compatibility policy.** A database from an earlier 0.x release keeps opening. The documented API breaks
+  only in a minor release, after a deprecation warning that lasts at least one minor release. Support for a
+  Python or DuckDB line ends only in a minor release. The installation page has it in full.
+- **The pages were rewritten and checked against the code.** The usage gallery shows every public method with
+  its output, and the database schema page describes every table. Among the errors this found: the
+  page on modes had three parser rules wrong, the splice-site example swapped donor and acceptor on the minus
+  strand, and the connections page said that a second query stops a running loop, which has not been so since
+  0.2.1.
+- **Performance** explains why a loop that runs one statement per call is slower under DuckDB 2: each
+  statement costs about twice as much to plan as under DuckDB 1.5. It also says what to do instead.
 
 ## [0.3.1] — 2026-12-21
 

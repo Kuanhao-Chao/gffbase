@@ -743,12 +743,12 @@ def test_internal_unlisted_and_transitive_import_failures_are_not_skipped(
 #: Six of the exemptions will stay: the SQL injection advisory demonstrates the
 #: attacks, so its blocks are payloads and elided before/after fragments. A
 #: runnable one would be a working exploit sitting in the documentation.
-MAX_SKIPPED = 9
+MAX_SKIPPED = 8
 
 
 #: The same ratchet for shell examples. The exempt ones install packages,
 #: clone the repository, download corpora or build from source.
-MAX_SHELL_SKIPPED = 20
+MAX_SHELL_SKIPPED = 18
 
 
 def test_the_shell_skip_list_does_not_grow():
