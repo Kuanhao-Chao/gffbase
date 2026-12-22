@@ -184,6 +184,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   `;` as part of the separator, as gffutils does, in the Rust parser and the
   pure-Python fallback alike; strict mode still keeps every byte.
 
+- **The pure-Python fallback worded its messages unlike the Rust parser.**
+  Its error and warning `message` began with "line N: ", which the Rust
+  parser puts in `str(exc)` only, and it quoted the offending text Python's
+  way (`'ID '`) where the Rust parser writes `"ID "`. The same file gave
+  different `message` text depending on which parser ran; the fallback now
+  writes what the Rust parser writes.
+
 ### Testing and CI
 
 - **Python 3.11 is the floor everywhere.** CI tests 3.11, 3.12 and 3.14, with

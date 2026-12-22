@@ -57,10 +57,47 @@ def _gff_format_error_class():
         return _C
 
 
+#: What Rust's `{:?}` writes for these characters of a string.
+_RUST_DEBUG_ESCAPES = {"\0": "\\0", "\t": "\\t", "\r": "\\r", "\n": "\\n", "\\": "\\\\", '"': '\\"'}
+
+
+def _quoted(value: str) -> str:
+    """`value` as the Rust parser puts it into a message, with `{:?}`.
+
+    Double quotes around it; `\\0 \\t \\r \\n`, a backslash and a double
+    quote escaped with a backslash; any other control character, and a
+    combining mark, as `\\u{hex}`. Rust decides what else is printable from
+    its own Unicode tables, Python's `str.isprintable()` from its own, and for
+    a rare character outside ASCII the two can disagree.
+    """
+    out = ['"']
+    for char in value:
+        escape = _RUST_DEBUG_ESCAPES.get(char)
+        if escape is not None:
+            out.append(escape)
+        elif char.isprintable() and (
+            char.isascii() or unicodedata.category(char) not in ("Mn", "Me")
+        ):
+            out.append(char)
+        else:
+            out.append(f"\\u{{{ord(char):x}}}")
+    out.append('"')
+    return "".join(out)
+
+
 def _make_error(message: str, line_no: int, kind: str):
+    """The error for `message`, which starts "line N: ".
+
+    As the Rust engine builds it (`gff_error_to_py` in lib.rs): `str(err)` is
+    the whole message, and `err.message` the part after "line N: ", so a
+    caller printing `err.line_no` beside `err.message`, or a warning's
+    "message", gets the same text from either engine.
+    """
+    prefix = f"line {line_no}: "
+    detail = message[len(prefix) :] if message.startswith(prefix) else message
     cls = _gff_format_error_class()
     try:
-        return cls(message, line_no=line_no, kind=kind)
+        err = cls(message, line_no=line_no, kind=kind)
     except TypeError:
         # The PyO3-derived class doesn't accept kwargs; build with the
         # positional message and attach the metadata as attributes
@@ -69,13 +106,16 @@ def _make_error(message: str, line_no: int, kind: str):
         try:
             err.line_no = line_no
             err.kind = kind
-            err.message = message
         except (AttributeError, TypeError):  # pragma: no cover - defensive
             # A future PyO3 exception type might not accept attribute
             # assignment. The message is already correct; the structured
             # metadata is a nicety.
-            pass
-        return err
+            return err
+    try:
+        err.message = detail
+    except (AttributeError, TypeError):  # pragma: no cover - defensive, as above
+        pass
+    return err
 
 
 GFFFormatError = _gff_format_error_class()  # resolve eagerly enough for raise sites below
@@ -336,7 +376,7 @@ def _validate(
     if any(_is_token_whitespace_or_control(ch) for ch in featuretype):
         errors.append(
             _make_error(
-                f"line {line_no}: featuretype contains whitespace: {featuretype!r}",
+                f"line {line_no}: featuretype contains whitespace: {_quoted(featuretype)}",
                 line_no,
                 "InvalidFeaturetype",
             )
@@ -384,7 +424,7 @@ def _validate(
     if strand not in ("+", "-", "?", "."):
         errors.append(
             _make_error(
-                f"line {line_no}: strand must be one of '+', '-', '?', '.'; got {strand!r}",
+                f"line {line_no}: strand must be one of '+', '-', '?', '.'; got {_quoted(strand)}",
                 line_no,
                 "InvalidStrand",
             )
@@ -392,7 +432,7 @@ def _validate(
     if frame not in (".", "0", "1", "2"):
         errors.append(
             _make_error(
-                f"line {line_no}: phase must be 0, 1, 2, or '.'; got {frame!r}",
+                f"line {line_no}: phase must be 0, 1, 2, or '.'; got {_quoted(frame)}",
                 line_no,
                 "InvalidPhase",
             )
@@ -409,7 +449,7 @@ def _validate(
         if score != score.strip():
             errors.append(
                 _make_error(
-                    f"line {line_no}: score must not contain surrounding whitespace; got {score!r}",
+                    f"line {line_no}: score must not contain surrounding whitespace; got {_quoted(score)}",
                     line_no,
                     "InvalidScore",
                 )
@@ -420,7 +460,7 @@ def _validate(
             except ValueError:
                 errors.append(
                     _make_error(
-                        f"line {line_no}: score must be a float or '.'; got {score!r}",
+                        f"line {line_no}: score must be a float or '.'; got {_quoted(score)}",
                         line_no,
                         "InvalidScore",
                     )
@@ -429,7 +469,7 @@ def _validate(
                 if not math.isfinite(parsed_score):
                     errors.append(
                         _make_error(
-                            f"line {line_no}: score must be finite or '.'; got {score!r}",
+                            f"line {line_no}: score must be finite or '.'; got {_quoted(score)}",
                             line_no,
                             "InvalidScore",
                         )
@@ -553,27 +593,27 @@ def _validate_attribute_syntax(blob: str, *, n_pairs: int, is_gtf: bool) -> str 
                 -1,
             )
             if split_at <= 0:
-                return f"GTF attribute is not a quoted key/value pair: {segment[:60]!r}"
+                return f"GTF attribute is not a quoted key/value pair: {_quoted(segment[:60])}"
             key = segment[:split_at]
             value = segment[split_at:].strip()
             if not _valid_attribute_key(key):
-                return f"attribute key is empty or contains a reserved character: {key!r}"
+                return f"attribute key is empty or contains a reserved character: {_quoted(key)}"
             if not _valid_gtf_quoted_value(value):
-                return f"GTF attribute value must be double-quoted: {segment[:60]!r}"
+                return f"GTF attribute value must be double-quoted: {_quoted(segment[:60])}"
             continue
 
         if "=" not in segment:
-            return f"GFF3 attribute is missing '=': {segment[:60]!r}"
+            return f"GFF3 attribute is missing '=': {_quoted(segment[:60])}"
         key, value = segment.split("=", 1)
         if not _valid_attribute_key(key):
-            return f"attribute key is empty or contains a reserved character: {key!r}"
+            return f"attribute key is empty or contains a reserved character: {_quoted(key)}"
         if '"' in value:
-            return f"GFF3 attribute value contains an unescaped quote: {segment[:60]!r}"
+            return f"GFF3 attribute value contains an unescaped quote: {_quoted(segment[:60])}"
         if not _validate_percent_escapes(value):
-            return f"GFF3 attribute contains an invalid percent escape: {segment[:60]!r}"
+            return f"GFF3 attribute contains an invalid percent escape: {_quoted(segment[:60])}"
 
     if n_pairs == 0:
-        return f"attribute string did not parse into any key/value pair: {trimmed[:60]!r}"
+        return f"attribute string did not parse into any key/value pair: {_quoted(trimmed[:60])}"
     return None
 
 
@@ -599,7 +639,7 @@ def _coord_or_error(s: str, line_no: int, which: str) -> int | None:
         value = int(s)
     except ValueError as err:
         raise _make_error(
-            f"line {line_no}: {which} coordinate is not an integer: {s!r}",
+            f"line {line_no}: {which} coordinate is not an integer: {_quoted(s)}",
             line_no,
             "InvalidCoordinate",
         ) from err
@@ -609,7 +649,7 @@ def _coord_or_error(s: str, line_no: int, which: str) -> int | None:
     # error, far from the line that caused it, and only on one engine.
     if not (_I64_MIN <= value <= _I64_MAX):
         raise _make_error(
-            f"line {line_no}: {which} coordinate is not an integer: {s!r}",
+            f"line {line_no}: {which} coordinate is not an integer: {_quoted(s)}",
             line_no,
             "InvalidCoordinate",
         )
