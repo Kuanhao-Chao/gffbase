@@ -1,186 +1,190 @@
 .. _cookbook_refseq--ncbi-refseq-gff3-cookbook:
 
-NCBI RefSeq GFF3 Cookbook
+NCBI RefSeq GFF3 cookbook
 =========================
 
-NCBI RefSeq ships organism-wide annotations as GFF3 with chromosome
-records that can exceed 1 GB uncompressed. RefSeq's idiosyncrasies are
-worth calling out:
+RefSeq's GFF3 files have a few habits that matter when you query them:
 
-- ``Dbxref=GeneID:7157,HGNC:HGNC:11998`` — multi-value cross-references.
-- ``gbkey=Gene``, ``gbkey=mRNA``, ``gbkey=CDS`` — RefSeq's redundant
-  parallel "GenBank key" tags.
+- Sequences have accessions for names, ``NC_000011.10`` and not ``chr11``.
+- A CDS is several lines that share one ``ID``, and so are alignments (``match``,
+  ``cDNA_match``).
+- ``Dbxref`` holds several cross-references, separated by commas.
+- Each sequence has a ``region`` row that describes it. Genes have no ``Parent``.
+- MANE transcripts are tagged ``MANE Select``, with a space, where GENCODE writes
+  ``MANE_Select``.
 
-- ``Note=...`` — long, free-form text often containing semicolons that
-  confuse naïve parsers.
+The recipes run on the insulin gene as RefSeq's GRCh38.p14 annotation has it, with one of
+its transcripts and some attributes left out to keep the lines short:
 
-- One ``region`` row per sequence (``ID=NC_000001.11:1..248956422``,
-  with ``chromosome=``, ``genome=`` and ``mol_type=`` attributes). It is
-  metadata about the sequence, not a parent: genes carry no ``Parent=`` and
-  are roots of their own hierarchies.
+.. code-block:: python
 
-- Chromosome names like ``NC_000001.11`` instead of ``chr1``.
-- Split CDS: every line of a discontinuous CDS repeats the same ``ID=``, and
-  alignment rows (``match``, ``cDNA_match``) do the same.
+   from pathlib import Path
 
-GFFBase handles all of these -- the attribute parser treats quoted and
-percent-encoded GFF3 values correctly -- but the split CDS needs one decision
-at ingest, below. This cookbook shows the patterns that come up most often.
+   Path("refseq.gff3").write_text("""##gff-version 3
+   NC_000011.10\tRefSeq\tregion\t1\t135086622\t.\t+\t.\tID=NC_000011.10:1..135086622;Name=11;chromosome=11;genome=chromosome
+   NC_000011.10\tBestRefSeq\tgene\t2159779\t2161209\t.\t-\t.\tID=gene-INS;Dbxref=GeneID:3630,HGNC:HGNC:6081,MIM:176730;Name=INS;gbkey=Gene
+   NC_000011.10\tBestRefSeq\tmRNA\t2159779\t2161209\t.\t-\t.\tID=rna-NM_000207.3;Parent=gene-INS;product=insulin%2C transcript variant 1;tag=MANE Select
+   NC_000011.10\tBestRefSeq\texon\t2161168\t2161209\t.\t-\t.\tID=exon-NM_000207.3-1;Parent=rna-NM_000207.3
+   NC_000011.10\tBestRefSeq\texon\t2160785\t2160988\t.\t-\t.\tID=exon-NM_000207.3-2;Parent=rna-NM_000207.3
+   NC_000011.10\tBestRefSeq\texon\t2159779\t2159997\t.\t-\t.\tID=exon-NM_000207.3-3;Parent=rna-NM_000207.3
+   NC_000011.10\tBestRefSeq\tCDS\t2160785\t2160971\t.\t-\t0\tID=cds-NP_000198.1;Parent=rna-NM_000207.3
+   NC_000011.10\tBestRefSeq\tCDS\t2159852\t2159997\t.\t-\t2\tID=cds-NP_000198.1;Parent=rna-NM_000207.3
+   """)
+
+They work the same way on the whole file, ``GCF_000001405.40_GRCh38.p14_genomic.gff.gz``.
+:doc:`Datasets <datasets>` has its URL and checksum.
 
 .. _cookbook_refseq--1-ingest-a-refseq-genome-annotation:
 
-1. Ingest a RefSeq genome annotation
-------------------------------------
+1. Ingest
+---------
 
-.. docs-test: skip reason="needs the RefSeq GRCh38.p14 corpus"
+With the default settings ``create_db`` raises ``DuplicateIDError`` on the CDS, as
+gffutils does. ``merge_strategy="create_unique"`` keeps a feature for each line and
+renames the repeats:
 
 .. code-block:: python
 
    from gffbase import create_db
 
-   db = create_db(
-       "GCF_000001405.40_GRCh38.p14_genomic.gff.gz",   # NCBI Human RefSeq
-       "refseq.duckdb",
-       force=True,
-       merge_strategy="create_unique",   # one row per CDS line, as gffutils
-   )
-   print(db.fmt)   # 'gff3'
+   db = create_db("refseq.gff3", "refseq.duckdb", merge_strategy="create_unique", force=True)
+   print([cds.id for cds in db.features_of_type("CDS")])
 
-With the defaults this raises ``DuplicateIDError``, as gffutils does: the
-lines of a split CDS share one ``ID``, and ``merge_strategy="error"`` is the
-default. Choose a reading:
+.. docs-test: skip reason="console output of the block above"
 
-- ``merge_strategy="create_unique"`` keeps one row per line and renames the
-  repeats (``cds-NP_000537.3_1``, ...) -- what a ported gffutils script
-  expects.
+.. code-block:: text
 
-- ``mode="strict"`` fuses the lines into one discontinuous feature per ``ID``,
-  with per-segment phase; see :doc:`modes` and :doc:`schema_v2`.
+   ['cds-NP_000198.1', 'cds-NP_000198.1_1']
 
-RefSeq files are GFF3, so ``Parent=`` attributes drive edge construction
-directly (no inference passes -- ``disable_infer_*`` is moot here).
+``mode="strict"`` reads them as one feature with two segments, each with its own phase:
+
+.. code-block:: python
+
+   with create_db("refseq.gff3", ":memory:", mode="strict") as strict:
+       cds = strict["cds-NP_000198.1"]
+       print(cds.start, cds.end, [(s.start, s.end, s.frame) for s in cds.segments])
+
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   2159852 2160971 [(2160785, 2160971, '0'), (2159852, 2159997, '2')]
+
+:doc:`Compatibility & strict modes <modes>` compares the two.
 
 .. _cookbook_refseq--2-convert-ncbi-seqids-to-ucsc-style-chromosomes:
 
-2. Convert NCBI seqids to UCSC-style chromosomes
-------------------------------------------------
+2. Use chromosome names
+-----------------------
+
+The ``region`` rows map accessions to chromosome names:
 
 .. code-block:: python
 
-   import duckdb
-
-   # Quick lookup of what's actually in the file:
-   print(list(db.seqids())[:5])
-   # ['NC_000001.11', 'NC_000002.12', 'NC_000003.12', ...]
-
-   # Load a mapping (NCBI ships a `chromAlias.txt` per assembly):
-   ALIAS = {
-       "NC_000001.11": "chr1",
-       "NC_000002.12": "chr2",
-       # …
+   accession = {
+       region.attributes["chromosome"][0]: region.seqid
+       for region in db.features_of_type("region")
+       if region.attributes.get("genome") == ["chromosome"]
    }
+   print(accession)
 
-   # Use it in any region query:
-   ucsc_query = "chr1:1000000-2000000"
-   nc_seqid = next(k for k, v in ALIAS.items() if v == "chr1")
-   for f in db.region(seqid=nc_seqid, start=1_000_000, end=2_000_000):
-       print(f)
+   for gene in db.region(seqid=accession["11"], start=2_160_000, end=2_170_000, featuretype="gene"):
+       print(gene.id, gene.start, gene.end)
+
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   {'11': 'NC_000011.10'}
+   gene-INS 2159779 2161209
 
 .. _cookbook_refseq--3-filter-on-gbkey-and-dbxref:
 
-3. Filter on ``gbkey`` and ``Dbxref``
--------------------------------------
+3. Filter by cross-reference
+----------------------------
 
-The normalized ``attributes`` table (``feature_id, key, value, idx``) makes
-multi-value filters cheap:
+The ``attributes`` table has a row for each value, so each cross-reference is a row of its
+own:
 
 .. code-block:: python
 
-   # All genes with an HGNC dbxref
    rows = db.execute("""
-       SELECT f.id, f.seqid, f.start, f."end"
+       SELECT f.id, a.value
        FROM features f
-       JOIN attributes a_kind ON a_kind.feature_id = f.id
-                             AND a_kind.key = 'gbkey'
-                             AND a_kind.value = 'Gene'
-       JOIN attributes a_xref ON a_xref.feature_id = f.id
-                             AND a_xref.key = 'Dbxref'
-                             AND a_xref.value LIKE 'HGNC:%'
+       JOIN attributes a ON a.feature_id = f.id
+       WHERE f.featuretype = 'gene' AND a.key = 'Dbxref' AND a.value LIKE 'HGNC:%'
    """).fetchall()
-   print(f"{len(rows):,} HGNC-mapped genes")
+   print(rows)
 
-Note that ``Dbxref=GeneID:7157,HGNC:HGNC:11998`` is split into two rows in
-``attributes`` (idx=0, idx=1), so each cross-reference can be filtered
-independently.
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   [('gene-INS', 'HGNC:HGNC:6081')]
 
 .. _cookbook_refseq--4-read-long-note-values-without-semicolon-corruption:
 
-4. Read long ``Note`` values without semicolon corruption
----------------------------------------------------------
+4. Read values with escaped characters
+--------------------------------------
 
-The Rust parser's hand-written state machine honors ``note "a;b;c"``
-quoted ranges and percent-escapes (``%3B`` → ``;``). Quotes are
-seamless:
+GFF3 writes a comma, semicolon or equals sign inside a value as ``%2C``, ``%3B`` or
+``%3D``. gffbase decodes them when you read the attribute and encodes them again when you
+write the feature:
 
 .. code-block:: python
 
-   for f in db.features_of_type("exon", limit="NC_000001.11"):
-       note = f.attributes.get("Note", [])
-       if note and "pseudogene" in note[0].lower():
-           print(f.id, note[0])
+   transcript = db["rna-NM_000207.3"]
+   print(transcript.attributes["product"])
+   print(str(transcript).split("\t")[8])
 
-``f.attributes`` materializes lazily from the original col-9 bytes
-(via the ``_LazyAttributes`` wrapper); features whose attributes are never read
-pay zero parsing cost.
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   ['insulin, transcript variant 1']
+   ID=rna-NM_000207.3;Parent=gene-INS;product=insulin%2C transcript variant 1;tag=MANE Select
 
 .. _cookbook_refseq--5-one-row-per-sequence-the-region-records:
 
-5. One row per sequence: the ``region`` records
------------------------------------------------
-
-Each sequence has a ``region`` row describing it. It is not the parent of the
-genes on that sequence -- nothing names it in ``Parent=`` -- so walk it by
-coordinates or by ``seqid``, not by hierarchy:
+5. Count features per sequence
+------------------------------
 
 .. code-block:: python
 
-   # Which sequences are placed chromosomes, and what are they called?
-   for r in db.features_of_type("region"):
-       if r.attributes.get("genome") == ["chromosome"]:
-           print(r.seqid, r.attributes["chromosome"][0], r.end)
-
-   # Feature counts per sequence, in one query rather than a Python loop:
    for seqid, n in db.execute(
-       "SELECT seqid, count(*) FROM features GROUP BY seqid ORDER BY 2 DESC LIMIT 5"
+       "SELECT seqid, count(*) FROM features GROUP BY seqid ORDER BY count(*) DESC LIMIT 5"
    ).fetchall():
        print(seqid, n)
 
+.. docs-test: skip reason="console output of the block above"
+
+.. code-block:: text
+
+   NC_000011.10 8
+
 .. _cookbook_refseq--6-bulk-export-to-bed-for-downstream-tools:
 
-6. Bulk export to BED for downstream tools
-------------------------------------------
+6. Write the coding exons as BED
+--------------------------------
+
+BED starts count from 0, so subtract one:
 
 .. code-block:: python
 
-   with open("refseq.cds.bed", "w") as fout:
-       for cds in db.features_of_type("CDS"):
-           fout.write("\t".join(str(x) for x in [
-               cds.seqid, cds.start - 1, cds.end,
-               cds.id or ".",
-               cds.score if cds.score != "." else "0",
-               cds.strand,
-           ]) + "\n")
+   with open("cds.bed", "w") as bed:
+       for cds in db.features_of_type("CDS", order_by="start"):
+           print(cds.seqid, cds.start - 1, cds.end, cds.id, 0, cds.strand, sep="\t", file=bed)
 
-.. _cookbook_refseq--performance-notes:
+.. code-block:: bash
 
-Performance notes
------------------
+   cat cds.bed
 
-On the benchmark machine (see :doc:`performance`), RefSeq GRCh38.p14 --
-4.9 million lines -- ingests in about two minutes at the default 8 threads,
-against gffutils' three and a half.
+.. docs-test: skip reason="console output of the block above"
 
-Ingest memory is bounded by default: the parser streams, and DuckDB runs under
-a budget raised only for the steps that need it. ``pragmas={"memory_limit":
-"2GB"}`` holds DuckDB to a fixed limit instead, and ``GFFBASE_THREADS``
-changes the thread count; :doc:`tuning` has the measurements.
+.. code-block:: text
+
+   NC_000011.10    2159851 2159997 cds-NP_000198.1_1       0       -
+   NC_000011.10    2160784 2160971 cds-NP_000198.1 0       -
+
+:doc:`Performance <performance>` has the time and memory that the whole annotation takes,
+and :doc:`Tuning <tuning>` the settings that change them.

@@ -83,9 +83,9 @@ machine that is testing the page.
 A block nested in another directive -- a ``warning``, a ``tip``, a list item --
 counts like any other: it runs, or says why not.
 
-Each page starts from the fixtures in `_namespace()`: the public imports and a
-`db` built from `tests/data/hierarchy.gff3`, so a page does not have to open
-with boilerplate a reader would not need.
+Each page starts with nothing imported and in an empty directory, as its reader
+does, and its blocks run in order. ``corpus`` blocks run in a tier of their own,
+so they cannot use what the page's other blocks define.
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ if not (REPO_ROOT / "docs" / "source").is_dir():
 # these deliberately external packages. Internal typos and missing transitive
 # dependencies must fail: both previously disappeared behind the blanket
 # ``except ModuleNotFoundError: skip`` below.
-OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"gffutils", "torch"})
+OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"datasets", "gffutils", "torch"})
 
 #: Files whose Python blocks are executed. Everything a user is likely to
 #: copy from, which includes the two root documents rendered on GitHub and PyPI.
@@ -277,45 +277,13 @@ CORPUS_SNIPPETS = [s for s in ALL_SNIPPETS if s.verb == "corpus"]
 # ---------------------------------------------------------------------------
 
 
-def _namespace(tmp_path: Path) -> dict:
-    """The environment a documentation snippet starts in.
+def _namespace() -> dict:
+    """What a documentation snippet starts with: nothing, like the reader.
 
-    Deliberately small: a snippet that needs more than this should say so in
-    its own body, because the reader has no fixtures. What is pre-bound is
-    only what a reader would already have in scope after following the page
-    from the top -- the imports, and a database to query.
+    A database, the public names and some paths used to be bound here, so a
+    page could open with `create_db(HIERARCHY_PATH, ...)` and pass.
     """
-    import gffbase
-    from gffbase import (  # noqa: F401 - bound for snippet use
-        DataIterator,
-        Feature,
-        FeatureDB,
-        GFFWriter,
-        create_db,
-    )
-
-    # A real database over the vendored hierarchy fixture: gene g1 -> mRNA
-    # t1/t2 -> exons and CDSs. Small enough to build per test, real enough
-    # that queries return rows.
-    db_path = tmp_path / "docs.duckdb"
-    db = create_db(str(DATA_DIR / "hierarchy.gff3"), str(db_path), force=True)
-
-    return {
-        "__name__": "__docs__",
-        "gffbase": gffbase,
-        "create_db": create_db,
-        "FeatureDB": FeatureDB,
-        "Feature": Feature,
-        "DataIterator": DataIterator,
-        "GFFWriter": GFFWriter,
-        "db": db,
-        # Paths a snippet can use instead of inventing a filename.
-        "GFF3_PATH": str(DATA_DIR / "simple.gff3"),
-        "GTF_PATH": str(DATA_DIR / "simple.gtf"),
-        "HIERARCHY_PATH": str(DATA_DIR / "hierarchy.gff3"),
-        "DB_PATH": str(db_path),
-        "TMP": tmp_path,
-    }
+    return {"__name__": "__docs__"}
 
 
 def _close_quietly(namespace: dict) -> None:
@@ -406,7 +374,7 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
     """
     if snippet.verb == "isolated":
         monkeypatch.chdir(tmp_path)
-        namespace = _namespace(tmp_path)
+        namespace = _namespace()
     else:
         corpus = snippet.verb == "corpus"
         states = _CORPUS_PAGE_STATE if corpus else _PAGE_STATE
@@ -416,7 +384,7 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
         monkeypatch.chdir(cwd)
         namespace = states.get(snippet.path)
         if namespace is None:
-            namespace = _namespace(cwd)
+            namespace = _namespace()
             states[snippet.path] = namespace
 
     import contextlib
@@ -665,12 +633,16 @@ def test_every_corpus_example_names_a_pinned_corpus():
     keys = {str(c["key"]) for c in (*CORPORA, *EXTENDED_CORPORA)}
     bad = [(s.id, s.key) for s in CORPUS_SNIPPETS if s.key not in keys]
     assert not bad, f"corpus examples naming no pinned corpus: {bad}"
+    code: dict[tuple[Path, str | None], str] = {}
     for snippet in CORPUS_SNIPPETS:
+        page = (snippet.path, snippet.key)
+        code[page] = code.get(page, "") + snippet.code
+    for (path, key), text in code.items():
         filename = next(
-            str(c["filename"]) for c in (*CORPORA, *EXTENDED_CORPORA) if c["key"] == snippet.key
+            str(c["filename"]) for c in (*CORPORA, *EXTENDED_CORPORA) if c["key"] == key
         )
-        assert filename in snippet.code, (
-            f"{snippet.id} is marked as reading {snippet.key!r} but never names "
+        assert filename in text, (
+            f"{path.name} has examples marked as reading {key!r}, and none names "
             f"{filename}, the file a reader downloads"
         )
 
@@ -762,12 +734,12 @@ def test_internal_unlisted_and_transitive_import_failures_are_not_skipped(
 #: before/after fragments. A runnable one would be a working exploit sitting in
 #: the documentation. They were outside the docs tree, and therefore outside
 #: this count, only while the advisory was not published on the site.
-MAX_SKIPPED = 48
+MAX_SKIPPED = 35
 
 
 #: The same ratchet for shell examples. The exempt ones install packages,
 #: clone the repository, download corpora or build from source.
-MAX_SHELL_SKIPPED = 19
+MAX_SHELL_SKIPPED = 20
 
 
 def test_the_shell_skip_list_does_not_grow():
