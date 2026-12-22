@@ -341,8 +341,8 @@ def cmd_migrate(args) -> int:
         # unknown index type 'RTREE'`. `FeatureDB.__init__` does that load.
         from gffbase.interface import FeatureDB
 
-        db = FeatureDB(args.db)
-        fused = coalesce_multipart(db)
+        with FeatureDB(args.db) as db:
+            fused = coalesce_multipart(db)
         print(f"coalesced {fused} multipart feature(s)", file=sys.stderr)
     return 0
 

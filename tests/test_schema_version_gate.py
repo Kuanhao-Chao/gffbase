@@ -35,6 +35,7 @@ import duckdb
 import pytest
 from gffbase import FeatureDB, SchemaVersionError, create_db
 from gffbase.migrate import migrate_v1_to_v2
+from gffbase.schema import DDL
 
 SRC = """##gff-version 3
 chr1\trs\tgene\t1\t900\t.\t+\t.\tID=g1
@@ -310,6 +311,43 @@ def test_a_gffutils_database_is_refused_and_left_alone(tmp_path, open_it):
     assert "create_db" in str(caught.value)
     assert str(legacy) in str(caught.value)
     assert legacy.read_bytes() == before
+
+
+def test_migrating_a_path_with_no_file_creates_none(tmp_path):
+    """DuckDB creates a database when it connects, so a mistyped path left an
+    empty one behind and failed on an internal query: `Table with name features
+    does not exist!`."""
+    with pytest.raises(FileNotFoundError, match="no such database"):
+        migrate_v1_to_v2(tmp_path / "typo.duckdb")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("statement", "message"),
+    [
+        ("CREATE TABLE peaks(a INTEGER)", "is not a gffbase database"),
+        ("CREATE TABLE features(id VARCHAR, weight DOUBLE)", "is not a gffbase database"),
+        (DDL, "no metadata at all"),
+    ],
+    ids=["another program's", "a features table of its own", "an unfinished ingest's"],
+)
+@pytest.mark.parametrize("open_it", [FeatureDB, migrate_v1_to_v2], ids=["open", "migrate"])
+def test_a_duckdb_file_without_an_annotation_is_refused_and_left_alone(
+    tmp_path, open_it, statement, message
+):
+    """Migrating the second kind made it a current, empty database, which then
+    opened as if the annotation had no features."""
+    path = tmp_path / "other.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute(statement)
+    con.close()
+    before = path.read_bytes()
+
+    with pytest.raises(SchemaVersionError, match=message) as caught:
+        open_it(str(path))
+
+    assert str(path) in str(caught.value)
+    assert path.read_bytes() == before
 
 
 def test_a_connection_to_a_gffutils_database_is_refused_too(tmp_path):

@@ -139,6 +139,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   "seq" not found`. Both now say that the file is a SQLite database before
   anything is written, and how to build a gffbase database instead.
 
+- **`gffbase migrate` on a path with no file created one.** DuckDB makes a
+  database when it connects, so a mistyped path left an empty file behind and
+  ended in a traceback about a missing table. `migrate_v1_to_v2()` and the
+  command now raise `FileNotFoundError`. They also refuse a DuckDB file that
+  gffbase didn't write, and one whose ingest never finished, which used to come
+  out as a current database with no features. `FeatureDB` refuses a file that
+  has a `features` table but not gffbase's others, instead of failing on an
+  internal query. `gffbase migrate --coalesce` closes the database it opened.
+
 - **A database that `FeatureDB` refused to open stayed locked.** When opening
   failed, on a newer schema version for example, the connection stayed open for
   as long as anything held the exception, as a notebook does, and no other

@@ -618,6 +618,30 @@ def test_migrate_coalesce_refuses_a_current_database(db_path, capsys):
     assert "coalesced" in err
 
 
+def test_migrate_coalesce_closes_the_database(db_path, capsys, monkeypatch):
+    """It left the handle open: a caller of `main()` kept the file locked."""
+    from gffbase.interface import FeatureDB
+
+    opened = []
+    load = FeatureDB._load
+
+    def record(self, *args):
+        opened.append(self)
+        return load(self, *args)
+
+    monkeypatch.setattr(FeatureDB, "_load", record)
+    code, _out, _err = run(capsys, "migrate", db_path, "--coalesce")
+    assert code == 0
+    assert opened and all(db._closed for db in opened)
+
+
+def test_migrate_reports_a_missing_file_in_one_line(tmp_path, capsys):
+    code, out, err = run(capsys, "migrate", str(tmp_path / "typo.duckdb"))
+    assert (code, out) == (1, "")
+    assert err.startswith("gffbase migrate: FileNotFoundError: no such database")
+    assert err.count("\n") == 1
+
+
 # ---------------------------------------------------------------------------
 # `python -m gffbase`
 # ---------------------------------------------------------------------------

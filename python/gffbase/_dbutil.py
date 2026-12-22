@@ -381,6 +381,45 @@ def refuse_sqlite(con: duckdb.DuckDBPyConnection, name: str) -> None:
     )
 
 
+def refuse_foreign(con: duckdb.DuckDBPyConnection, name: str, *, finished: bool = True) -> None:
+    """Raise `SchemaVersionError` when `con`'s database is not a gffbase one, or
+    is one that was never finished. For a database that records no version.
+
+    Without this, a mistyped file name fails on whichever query runs first:
+    `Table with name directives does not exist!`.
+
+    Unfinished means the tables are there and `features` and `meta` are both
+    empty, which is what a failed ingest used to leave on disk: writing `meta`
+    is the last step of a build. ``finished=False`` allows it, for a connection
+    whose owner may still be filling the tables.
+    """
+    from gffbase.exceptions import SchemaVersionError
+
+    # All of them: a file from another program may well have a `features` table.
+    expected = ("features", "attributes", "edges", "meta")
+    found = scalar(
+        con,
+        "SELECT COUNT(*) FROM information_schema.tables "
+        f"WHERE table_name IN {expected} "
+        "AND table_catalog = current_database() AND table_schema = current_schema()",
+    )
+    if found < len(expected):
+        raise SchemaVersionError(
+            f"{name} is not a gffbase database: it is missing the expected "
+            "tables. If you meant to create one, use create_db(source, dbfn)."
+        )
+    if not finished:
+        return
+    if scalar(con, "SELECT COUNT(*) FROM meta") or scalar(con, "SELECT COUNT(*) FROM features"):
+        return
+    raise SchemaVersionError(
+        f"{name} has gffbase tables but no metadata at all, so it is an "
+        "incomplete database -- an ingest that failed part-way, or a file "
+        "truncated afterwards. Rebuild it with create_db(); opening it would "
+        "silently hand back an empty database that reports itself as current."
+    )
+
+
 #: DuckDB releases gffbase must not be used with, and why.
 _KNOWN_BAD_DUCKDB = {
     "2.0.0": (

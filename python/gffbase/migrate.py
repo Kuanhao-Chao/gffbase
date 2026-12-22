@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -50,6 +51,7 @@ from gffbase._dbutil import (
     CATALOG_SCOPE,
     connect,
     in_transaction,
+    refuse_foreign,
     refuse_sqlite,
     scalar,
     scalar_or,
@@ -189,12 +191,19 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
         if isinstance(target, duckdb.DuckDBPyConnection):
             con = target
         else:
-            con = connect(str(target))
+            # DuckDB would create the file, and a mistyped path would leave an
+            # empty database behind.
+            if not os.path.exists(target):
+                raise FileNotFoundError(f"no such database: {os.fspath(target)}")
+            con = connect(os.fspath(target))
             owned = True
 
+    name = "this connection" if con is target else str(target)
     try:
-        refuse_sqlite(con, "this connection" if con is target else str(target))
+        refuse_sqlite(con, name)
         found = _read_version(con)
+        if found is None:
+            refuse_foreign(con, name, finished=owned)
         current = found if found is not None else "1"
 
         if current == SCHEMA_VERSION:
