@@ -184,6 +184,9 @@ Compatibility policy
 ~~~~~~~~~~~~~~~~~~~~
 
 - Databases built by any earlier 0.x release keep opening, with the IDs and relations they were built with.
+  One case needs a rebuild: a file with spaces around its equals signs (``ID = g1``) loaded before 0.3.0.
+  Its IDs begin with a space that ``feature.attributes`` no longer shows, and ``gffbase validate``
+  reports ``INV-12``.
 - The documented API changes incompatibly only in a minor release (0.4 to 0.5, say),
   and only after a deprecation warning that has been in at least one minor release.
 - Support for a Python or DuckDB line ends only in a minor release.
