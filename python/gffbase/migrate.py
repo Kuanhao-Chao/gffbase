@@ -39,6 +39,7 @@ migrated database is simply inert for fusion until `coalesce_multipart` runs.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -161,6 +162,16 @@ def _add_columns(con, table: str, columns, applied: list[str]) -> None:
         applied.append(f"{table}.{name}")
 
 
+def _roll_back(con: duckdb.DuckDBPyConnection) -> None:
+    """ROLLBACK, on the way out with another error.
+
+    Suppressed when it fails: DuckDB has already rolled back a COMMIT that
+    failed (a full disk), and the error to report is that one.
+    """
+    with contextlib.suppress(duckdb.Error):
+        con.execute("ROLLBACK")
+
+
 def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) -> MigrationResult:
     """Upgrade a schema v1 database to v2, in place.
 
@@ -226,8 +237,8 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
                 ],
             )
             con.execute("COMMIT")
-        except Exception:
-            con.execute("ROLLBACK")
+        except BaseException:
+            _roll_back(con)
             raise
 
         _log.info("migrated %s from schema v1 to v%s", target, SCHEMA_VERSION)
@@ -306,6 +317,25 @@ def _reconstruct_raw_ids(con) -> int:
     return recovered
 
 
+def _load_spatial_if_indexed(con) -> None:
+    """Load the spatial extension when `features` has gffbase's R-tree index.
+
+    Until it is loaded DuckDB refuses to modify a table whose index type it
+    does not know. A FeatureDB loads it when it opens the file; a plain
+    connection has not.
+    """
+    has_rtree = scalar_or(
+        con,
+        "SELECT count(*) FROM duckdb_indexes() WHERE table_name = 'features' "
+        f"AND index_name = 'features_rtree' AND {CATALOG_SCOPE}",
+        0,
+    )
+    if has_rtree:
+        from gffbase.ingest import _try_load_spatial
+
+        _try_load_spatial(con)
+
+
 def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
     """Re-fuse rows a v1 `create_unique` split apart. Returns the count fused.
 
@@ -327,6 +357,12 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
     from gffbase.ingest import resolve_multipart
 
     con = db.conn if hasattr(db, "conn") else db
+    if con is db:
+        _load_spatial_if_indexed(con)
+    if hasattr(db, "_require_writable"):
+        # Notes a transaction the caller has open, so that the handle reads
+        # back the routing state set below once that transaction ends.
+        db._require_writable("coalesce_multipart")
     own_transaction = not in_transaction(con)
     if own_transaction:
         con.execute("BEGIN TRANSACTION")
@@ -345,9 +381,9 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('raw_id_valid', 'true')")
         if own_transaction:
             con.execute("COMMIT")
-    except Exception:
+    except BaseException:
         if own_transaction:
-            con.execute("ROLLBACK")
+            _roll_back(con)
         raise
 
     if hasattr(db, "_n_multipart"):

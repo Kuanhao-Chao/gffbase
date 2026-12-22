@@ -166,6 +166,15 @@ Fixed
   other process could open the file. The connection is now closed before the
   error is raised. One you opened yourself is still yours to close.
 
+- **A commit that failed left wrong answers or the wrong error.** When COMMIT
+  itself failed, on a full disk for example, ``update()``, ``delete()`` and
+  ``add_relations()`` raised the error but kept the routing state of the rows
+  that were never saved, so the handle could read a multipart feature as one
+  segment. That state is now put back. ``migrate_v1_to_v2()`` and
+  ``coalesce_multipart()`` reported "no transaction is active" in place of the
+  failure, and an interrupt left the connection inside their transaction; both
+  now roll back and raise the original error.
+
 - ``delete()``, ``add_relations()`` **and** ``_insert()`` **could stop part-way.** Each
   runs several statements, one at a time, so a failure part-way, such as an
   interrupt during the closure rebuild, left some of them applied: features
@@ -175,6 +184,12 @@ Fixed
   features and their attributes, then failed on the missing ``segments`` table.
   ``delete()`` and ``_insert()`` now refuse such a database up front, as ``update()``
   does, and say how to upgrade it.
+
+- ``coalesce_multipart()`` **failed on a plain connection to a database with an
+  R-tree.** It takes a connection as well as a ``FeatureDB``, but DuckDB will not
+  modify a table whose index type it does not know, so it stopped with
+  "unknown index type 'RTREE'". It now loads the spatial extension first, as
+  ``FeatureDB`` does when it opens such a file.
 
 .. _changelog--unreleased-testing-and-ci:
 

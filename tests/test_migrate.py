@@ -626,6 +626,68 @@ def test_a_refused_coalesce_leaves_the_database_as_it_was(tmp_path):
     assert db["x"].featuretype == "CDS"
 
 
+def test_rolling_back_a_coalesce_leaves_the_handle_answering_as_before(v1_db):
+    """Coalescing sets what the handle routes on (`_n_multipart`). Inside a
+    transaction the caller then rolls back, that must not outlive the rows."""
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    before, routing = _snapshot(db), (db._n_multipart, db._closure_max_depth)
+    db.conn.execute("BEGIN TRANSACTION")
+    assert coalesce_multipart(db) == 1
+    db.conn.execute("ROLLBACK")
+    assert _snapshot(db) == before
+    assert (db._n_multipart, db._closure_max_depth) == routing
+
+
+def test_a_connection_can_be_coalesced_as_well_as_a_handle(v1_db):
+    """The file has an R-tree, which DuckDB will not let a connection modify
+    `features` under until the spatial extension is loaded; a FeatureDB
+    loads it on open, and coalescing a plain connection does the same."""
+    migrate_v1_to_v2(v1_db)
+    con = duckdb.connect(str(v1_db))
+    try:
+        assert coalesce_multipart(con) == 1
+        assert con.execute("SELECT count(*) FROM features WHERE n_segments > 1").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_a_connection_to_a_database_without_an_r_tree_is_coalesced_too(tmp_path, monkeypatch):
+    """Without the index there is no extension to load first."""
+    monkeypatch.setenv("GFFBASE_TEST_DISABLE_RTREE", "1")
+    path = tmp_path / "no_rtree.duckdb"
+    create_db(str(V1_SOURCE), str(path), merge_strategy="create_unique").close()
+    con = duckdb.connect(str(path))
+    try:
+        indexes = "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'features_rtree'"
+        assert con.execute(indexes).fetchone()[0] == 0
+        assert coalesce_multipart(con) == 1
+    finally:
+        con.close()
+
+
+def test_a_coalesce_that_fails_inside_the_callers_transaction_is_left_to_the_caller(
+    v1_db, monkeypatch
+):
+    """gffbase rolls back only a transaction it opened itself."""
+    import gffbase.migrate as migrate
+
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    before = _snapshot(db)
+
+    def fail(con):
+        raise RuntimeError("repointing failed")
+
+    monkeypatch.setattr(migrate, "_repoint_relations", fail)
+    db.conn.execute("BEGIN TRANSACTION")
+    with pytest.raises(RuntimeError, match="repointing failed"):
+        coalesce_multipart(db)
+    db.conn.execute("ROLLBACK")  # the caller's transaction is still open
+    assert _snapshot(db) == before
+    db.close()
+
+
 def test_a_v1_handle_rolls_back_relations_added_inside_the_callers_transaction(v1_db):
     """A v1 database read as it is still takes `add_relations()`. After a
     rollback the handle reads its routing state again, with no v2 column to
@@ -642,3 +704,38 @@ def test_a_v1_handle_rolls_back_relations_added_inside_the_callers_transaction(v
     db.add_relations([("g1", "e1")])
     assert sorted(c.id for c in db.children("g1", level=1)) == ["e1", "t1"]
     db.conn.close()
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["migrate", "coalesce"])
+def test_a_commit_that_fails_is_reported_as_itself(v1_db, upgraded):
+    """DuckDB has already rolled back a COMMIT that fails, so the ROLLBACK
+    after it failed too, and its "no transaction is active" was the error the
+    caller saw."""
+    if upgraded:
+        migrate_v1_to_v2(v1_db)
+    con = duckdb.connect(str(v1_db))
+    call = coalesce_multipart if upgraded else migrate_v1_to_v2
+    with pytest.raises(duckdb.IOException, match="no space left"):
+        call(CommitFails(con)) if upgraded else call(v1_db, con=CommitFails(con))
+    con.close()
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["migrate", "coalesce"])
+def test_an_interrupt_leaves_no_transaction_open(v1_db, monkeypatch, upgraded):
+    """Ctrl-C is not an `Exception`, and left the caller's connection inside
+    the transaction gffbase had opened."""
+    import gffbase.migrate as migrate
+
+    if upgraded:
+        migrate_v1_to_v2(v1_db)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(migrate, "_repoint_relations" if upgraded else "_add_columns", interrupt)
+    con = duckdb.connect(str(v1_db))
+    with pytest.raises(KeyboardInterrupt):
+        coalesce_multipart(con) if upgraded else migrate_v1_to_v2(v1_db, con=con)
+    con.execute("BEGIN TRANSACTION")
+    con.execute("ROLLBACK")
+    con.close()
