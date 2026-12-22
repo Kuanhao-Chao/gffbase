@@ -184,6 +184,32 @@ def test_iter_by_parent_childs_honours_level():
     assert {f.featuretype for f in group[1:]} == {"mRNA"}
 
 
+def test_children_and_parents_reach_below_two_levels(tmp_path):
+    """DEVIATION: the oracle records relations for two levels of a GFF3 file, so
+    a feature three levels down is missing from its answers."""
+    import gffbase
+
+    gffutils = D.requires_gffutils()
+
+    chain = [("gene", "a", ""), ("mRNA", "b", "a"), ("exon", "c", "b"), ("part", "d", "c")]
+    source = tmp_path / "deep.gff3"
+    source.write_text(
+        "".join(
+            f"chr1\ts\t{kind}\t1\t{90 - step}\t.\t+\t.\tID={name}"
+            + (f";Parent={parent}\n" if parent else "\n")
+            for step, (kind, name, parent) in enumerate(chain)
+        ),
+        encoding="utf-8",
+    )
+    ours = gffbase.create_db(str(source), ":memory:")
+    theirs = gffutils.create_db(str(source), ":memory:")
+
+    assert {f.id for f in ours.children("a")} == {"b", "c", "d"}
+    assert {f.id for f in theirs.children("a")} == {"b", "c"}
+    assert {f.id for f in ours.parents("d")} == {"a", "b", "c"}
+    assert {f.id for f in theirs.parents("d")} == {"b", "c"}
+
+
 def test_create_splice_sites_works_where_the_oracle_raises():
     """DEVIATION: the oracle's `create_splice_sites` raises KeyError on these
     fixtures; gffbase returns donor and acceptor sites."""

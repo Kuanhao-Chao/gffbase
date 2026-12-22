@@ -126,6 +126,15 @@ reason = """Honours `level`. The oracle accepts the argument and never passes it
 
 [[deviation]]
 kind = "symbol"
+name = "gffbase.interface.FeatureDB.children"
+status = "intentional"
+reason = """Reaches every depth when `level` is not given, and so does `parents`.
+The oracle records relations for two levels of a GFF3 file and returns no more,
+so in a hierarchy deeper than gene, transcript and exon it leaves features out.
+Pinned by `test_children_and_parents_reach_below_two_levels`."""
+
+[[deviation]]
+kind = "symbol"
 name = "gffbase.interface.FeatureDB.create_splice_sites"
 status = "intentional"
 reason = """Works on files where the oracle raises KeyError (intro_docs_example.gff,
