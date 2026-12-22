@@ -286,6 +286,12 @@ def _namespace() -> dict:
     return {"__name__": "__docs__"}
 
 
+def _as_shown(output: str) -> str:
+    """Output as a page shows it: tabs expanded as a terminal does, because a
+    page cannot hold one (see the tab test), and no trailing spaces."""
+    return "\n".join(line.expandtabs().rstrip() for line in output.strip().splitlines())
+
+
 def _close_quietly(namespace: dict) -> None:
     for value in list(namespace.values()):
         close = getattr(value, "close", None)
@@ -410,8 +416,7 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
             _close_quietly(namespace)
 
     if snippet.expected_output is not None:
-        actual = captured.getvalue().strip()
-        expected = snippet.expected_output.strip()
+        actual, expected = _as_shown(captured.getvalue()), _as_shown(snippet.expected_output)
         assert actual == expected, (
             f"the console output shown under {snippet.id} is not what the "
             f"snippet prints.\n\nshown in the docs:\n{expected}\n\n"
@@ -509,9 +514,7 @@ def _run_shell(snippet: Snippet, cwd: Path) -> None:
         f"{snippet.code}\n--- output ---\n{proc.stdout}"
     )
     if snippet.expected_output is not None:
-        # Tabs as a terminal shows them: a page cannot hold one (see the tab test).
-        actual = "\n".join(line.expandtabs().rstrip() for line in proc.stdout.strip().splitlines())
-        expected = "\n".join(line.rstrip() for line in snippet.expected_output.strip().splitlines())
+        actual, expected = _as_shown(proc.stdout), _as_shown(snippet.expected_output)
         assert actual == expected, (
             f"the console output shown under {snippet.id} is not what the "
             f"example prints.\n\nshown in the docs:\n{expected}\n\nactually printed:\n{actual}"
@@ -647,6 +650,18 @@ def test_every_corpus_example_names_a_pinned_corpus():
         )
 
 
+def test_the_usage_gallery_covers_every_public_method():
+    """The page says it has an example of every public method. It left out
+    eight, `all_features()` and `to_table()` among them, and called one that
+    does not exist."""
+    from gffbase import FeatureDB
+
+    page = (REPO_ROOT / "docs/source/content/usage_gallery.rst").read_text(encoding="utf-8")
+    public = [name for name in dir(FeatureDB) if not name.startswith("_") and name != "conn"]
+    missing = [name for name in public if not re.search(rf"\b{name}\b", page)]
+    assert not missing, f"FeatureDB members the usage gallery never shows: {missing}"
+
+
 def test_no_documentation_page_has_a_literal_tab():
     """Sphinx expands tabs to spaces when it renders a page, so a GFF line
     typed with literal tabs reaches a reader as spaces: the quickstart's first
@@ -722,19 +737,13 @@ def test_internal_unlisted_and_transitive_import_failures_are_not_skipped(
 #: How many snippets are currently exempt. A RATCHET, not a target: lower it
 #: when you make a snippet runnable, never raise it to make a failure go away.
 #:
-#: Most of the current exemptions are placeholder filenames and accession ids
-#: -- `create_db("annotation.gff3", ...)` -- which a reader substitutes. Many
-#: could be turned into self-contained examples that build their own input,
-#: the way `docs/guides/modes.md` and `docs/getting-started/quickstart.md` now
-#: do. That is a documentation improvement waiting to happen, and this number
-#: is the scoreboard for it.
+#: An example that needs a file can write it, or take one that ships in the
+#: package (`gffbase.example_filename`), so a placeholder name is no reason.
 #:
-#: Six of the exemptions are not that, and never will be: the SQL injection
-#: advisory demonstrates the attacks, so its blocks are payloads and elided
-#: before/after fragments. A runnable one would be a working exploit sitting in
-#: the documentation. They were outside the docs tree, and therefore outside
-#: this count, only while the advisory was not published on the site.
-MAX_SKIPPED = 35
+#: Six of the exemptions will stay: the SQL injection advisory demonstrates the
+#: attacks, so its blocks are payloads and elided before/after fragments. A
+#: runnable one would be a working exploit sitting in the documentation.
+MAX_SKIPPED = 10
 
 
 #: The same ratchet for shell examples. The exempt ones install packages,

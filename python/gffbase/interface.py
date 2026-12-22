@@ -1930,6 +1930,10 @@ class FeatureDB:
         """Bulk children lookup. Returns the descendants of ALL `feature_ids`
         in a single vectorized DuckDB query.
 
+        The rows come in no particular order. Sort them by `anchor` and
+        `start`, say, if the order matters: a query over millions of rows
+        should not pay for one nobody asked for.
+
         Parameters
         ----------
         feature_ids : iterable of str | Feature

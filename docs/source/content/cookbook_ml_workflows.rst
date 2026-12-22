@@ -45,6 +45,7 @@ every exon.
 .. code-block:: python
 
    exons = db.children_batched(transcript_ids, featuretype="exon", format="arrow")
+   exons = exons.sort_by([("anchor", "ascending"), ("start", "ascending")])
    print(exons.schema.names)
    for row in exons.select(["anchor", "descendant_id", "start", "end", "strand"]).to_pylist():
        print(row)
@@ -58,7 +59,8 @@ every exon.
    {'anchor': 't1', 'descendant_id': 'e2', 'start': 500, 'end': 600, 'strand': '+'}
    {'anchor': 't2', 'descendant_id': 'e3', 'start': 100, 'end': 300, 'strand': '+'}
 
-``anchor`` is the ID you passed in and ``descendant_id`` the exon's. A column becomes a
+``anchor`` is the ID you passed in and ``descendant_id`` the exon's. The rows come in no
+particular order, which is why the example sorts them. A column becomes a
 NumPy array with ``exons.column("start").to_numpy()``. The :doc:`performance` page compares
 the two ways on whole annotations.
 
@@ -223,6 +225,7 @@ Every batched method takes ``format="polars"`` and ``format="df"`` (pandas):
 
    with gffbase.FeatureDB("annotation.duckdb", read_only=True) as db:
        frame = db.children_batched(transcript_ids, featuretype="exon", format="polars")
+   frame = frame.sort("anchor", "start")
    lengths = frame["end"] - frame["start"] + 1
    print(lengths.to_list())
 
