@@ -40,6 +40,7 @@ import lzma
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import stat
@@ -303,6 +304,45 @@ def configure_duckdb_connection(con, threads: int) -> None:
     if threads < 1:
         raise ValueError("threads must be >= 1")
     con.execute(f"PRAGMA threads = {int(threads)}")
+
+
+#: Fixed so region sampling is reproducible, and recorded in the results file so
+#: that a reader can tell which runs sampled the same regions.
+REGION_SEED = 20260501
+
+
+def sample_regions(
+    db_path, n: int = 5000, seed: int = REGION_SEED, *, threads: int = 1
+) -> list[tuple[str, int, int]]:
+    """`n` regions of 1 to 5 kb, each within the span its sequence's features cover.
+
+    Only sequences with more than 50 features and at least 5 kb are sampled.
+    They are taken in name order: DuckDB returns groups in no fixed order, and
+    the seed picks from this list by position.
+    """
+    import duckdb
+
+    con = duckdb.connect(str(db_path), read_only=True)
+    try:
+        configure_duckdb_connection(con, threads)
+        spans = con.execute(
+            """
+            SELECT seqid, MIN(start) AS lo, MAX("end") AS hi FROM features GROUP BY seqid
+            HAVING COUNT(*) > 50 AND MAX("end") - MIN(start) >= 5000
+            ORDER BY seqid
+            """
+        ).fetchall()
+    finally:
+        con.close()
+    if not spans:
+        return []
+    rng = random.Random(seed)
+    regions = []
+    for _ in range(n):
+        seqid, lo, hi = rng.choice(spans)
+        start = rng.randint(lo, hi - 5_000)
+        regions.append((seqid, start, start + rng.randint(1_000, 5_000)))
+    return regions
 
 
 def _installed_gffbase() -> dict:

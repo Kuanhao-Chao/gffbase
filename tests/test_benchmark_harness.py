@@ -402,6 +402,40 @@ def test_candidate_gate_accepts_exact_numeric_and_synthetic_parent_coverage():
     assert module._candidate_is_valid(candidate, require_exhaustive=True) is False
 
 
+def _three_sequences(names, length):
+    lines = ["##gff-version 3"]
+    for name in names:
+        lines += [
+            f"{name}\ts\tgene\t{1 + i * length // 60}\t{(i + 1) * length // 60}\t.\t+\t.\tID={name}-{i}"
+            for i in range(60)
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def test_the_same_annotation_gives_the_same_sampled_regions(tmp_path):
+    """The seed was fixed, but it chose from a list in whatever order DuckDB
+    returned the sequences, so two runs could time different regions."""
+    import gffbase
+
+    module = _mega_module()
+    samples = []
+    for i, names in enumerate((("chr1", "chr2", "chr3"), ("chr3", "chr1", "chr2"))):
+        path = tmp_path / f"{i}.duckdb"
+        gffbase.create_db(_three_sequences(names, 600_000), path, from_string=True).close()
+        samples.append(module.sample_regions(path, n=50))
+    assert len(samples[0]) == 50
+    assert samples[0] == samples[1]
+
+
+def test_sequences_too_short_for_a_region_are_not_sampled(tmp_path):
+    """With nothing long enough to sample from, the loop never ended."""
+    import gffbase
+
+    path = tmp_path / "short.duckdb"
+    gffbase.create_db(_three_sequences(("chr1",), 3_000), path, from_string=True).close()
+    assert _mega_module().sample_regions(path, n=5) == []
+
+
 def test_failed_candidate_never_runs_query_measurements(tmp_path, monkeypatch):
     module = _mega_module()
     source = tmp_path / "tiny.gff3"
@@ -425,7 +459,7 @@ def test_failed_candidate_never_runs_query_measurements(tmp_path, monkeypatch):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("query measurement ran after candidate failure")
 
-    monkeypatch.setattr(module, "sample_regions_from_db", forbidden)
+    monkeypatch.setattr(module, "sample_regions", forbidden)
     monkeypatch.setattr(module, "bench_batched", forbidden)
     args = SimpleNamespace(
         gtf_arm="no-infer",
@@ -1175,7 +1209,7 @@ def test_run_one_skips_spatial_but_keeps_batched_work_without_an_rtree(tmp_path,
     monkeypatch.setattr(module, "database_signature", lambda *_args, **_kwargs: _signature())
     monkeypatch.setattr(
         module,
-        "sample_regions_from_db",
+        "sample_regions",
         lambda *_args, **_kwargs: pytest.fail("spatial work ran without an R-tree"),
     )
     monkeypatch.setattr(
