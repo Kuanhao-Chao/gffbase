@@ -190,6 +190,8 @@ them:
      - 32 files from the tests of ``gffutils``. ``PROVENANCE.md`` has the commit and licence.
    * - ``tests/data/v1/``
      - A database that GFFBase 0.1 wrote, for the upgrade tests
+   * - ``tests/data/releases/``
+     - Databases that the published 0.2.1 and 0.3.0 built, to check that they still open
    * - ``tests/data/duckdb2/``
      - A database written by DuckDB 2, which DuckDB 1 cannot open
 

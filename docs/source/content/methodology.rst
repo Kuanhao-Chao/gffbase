@@ -35,9 +35,11 @@ an installed wheel, and the two ``GFFBASE_BENCH_WHEEL`` variables tie the result
 install the checkout with ``pip install -e .`` or put it on ``PYTHONPATH``, or the source tree is what you
 measure.
 
+To try it on one annotation, which takes about 5 minutes for MANE, replace ``--publish`` with ``--only mane``.
+
 Without ``--publish`` the results go to ``benchmarks/out/``, which git ignores. With it they are also
 copied to ``benchmarks/results/06_mega.<platform>.json``, the file the tables are made from. It is
-refused if the rows come from different runs, if the working tree has uncommitted changes, or if a row
+refused if an annotation is missing, if the rows come from different runs, if the working tree has uncommitted changes, or if a row
 lacks the evidence described below. ``benchmarks/results/06_mega.json`` is an older run on a Mac, kept
 as it was.
 

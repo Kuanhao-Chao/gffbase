@@ -106,12 +106,13 @@ def test_merge_dialects_attribute_order_first_appearance():
 
 
 #: Fixtures that stay behind in `tests/data/`. `__pycache__` is generated,
-#: `v1/` is a schema-migration artifact and `duckdb2/` a database DuckDB 1.x
-#: cannot open -- test artifacts rather than examples -- and
+#: `v1/` is a schema-migration artifact, `duckdb2/` a database DuckDB 1.x
+#: cannot open and `releases/` databases from earlier releases -- test
+#: artifacts rather than examples -- and
 #: `attr_test_cases.py` is data wearing a `.py` extension -- inside the package
 #: it would become importable and land in mypy's and ruff's scope.
 UNSHIPPED_FIXTURES = {"upstream/attr_test_cases.py"}
-UNSHIPPED_FIXTURE_DIRS = {"__pycache__", "v1", "duckdb2"}
+UNSHIPPED_FIXTURE_DIRS = {"__pycache__", "v1", "duckdb2", "releases"}
 
 
 def _shipped_fixture_names() -> set[str]:

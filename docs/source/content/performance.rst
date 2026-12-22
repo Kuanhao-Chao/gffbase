@@ -180,7 +180,7 @@ What it costs
      - Not available
    * - Region query
      - R-tree, or a scan that skips most of the table
-     - An index on 128 kb bins
+     - Indexes on genomic bins and on position
 
 GFFBase stores every ancestor and descendant, so a query over several levels is one lookup, and one row
 for each attribute value, so a search by attribute parses no text.
