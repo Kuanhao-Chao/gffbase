@@ -2961,7 +2961,8 @@ class FeatureDB:
                     f"add_relation() cannot change the {column} of {fid!r}, which has "
                     f"{len(parts)} segments, each with its own."
                 )
-        old, new = dict(stored.attributes), dict(feature.attributes)
+        # From `items()`, whose values are lists whatever `always_return_list` is.
+        old, new = dict(stored.attributes.items()), dict(feature.attributes.items())
         changed = {key: values for key, values in new.items() if old.get(key) != values}
         removed = [key for key in old if key not in new]
         if not changed and not removed:

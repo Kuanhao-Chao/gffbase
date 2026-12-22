@@ -827,6 +827,22 @@ def test_an_edit_to_a_multipart_feature_reaches_every_segment():
     assert not db.validate(level="full").violations
 
 
+def test_an_edit_with_bare_attribute_values_is_stored_whole(monkeypatch):
+    """With `always_return_list` off, a one-value attribute reads as a plain
+    string, which was written back one character at a time."""
+    db = create_db(SPLIT_CDS, ":memory:", from_string=True, mode="strict")
+    monkeypatch.setattr("gffbase.constants.always_return_list", False)
+
+    def annotate(parent, child):
+        child.attributes["Note"] = "abc"
+        return child
+
+    db.add_relation("g1", "c1", child_func=annotate)
+    monkeypatch.undo()
+    assert [s.attributes["Note"] for s in db["c1"].segments] == [["abc"], ["abc"]]
+    assert not db.validate(level="full").violations
+
+
 def test_an_edit_can_make_the_segments_of_a_feature_alike():
     def same_part(parent, child):
         child.attributes["part"] = ["any"]
