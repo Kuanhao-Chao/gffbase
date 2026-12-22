@@ -170,7 +170,7 @@ class _LazyAttributes(MutableMapping):
     unless someone reads them.
     """
 
-    __slots__ = ("_d", "_blob", "_dialect_fmt", "_parsed", "_compat_quotes")
+    __slots__ = ("_d", "_blob", "_dialect_fmt", "_parsed", "_compat_quotes", "_keep_spaces")
 
     def __init__(
         self,
@@ -178,6 +178,7 @@ class _LazyAttributes(MutableMapping):
         blob: bytes | None = None,
         dialect_fmt: str = "gff3",
         compat_quotes: bool = False,
+        keep_spaces: bool = False,
     ):
         self._d: dict = {}
         self._blob = blob
@@ -188,6 +189,9 @@ class _LazyAttributes(MutableMapping):
         # a blob from a compat database has to be read the same way -- else
         # the stored id is `g001` while `attributes["ID"]` says `"g001"`.
         self._compat_quotes = compat_quotes
+        # The same for a compat database that gffbase 0.3 or earlier built from
+        # `ID=g1 ; Name=x`: its stored id is `g1 `, with the space.
+        self._keep_spaces = keep_spaces
         if initial is not None:
             self._ingest(initial)
             self._parsed = True
@@ -227,7 +231,9 @@ class _LazyAttributes(MutableMapping):
         from gffbase._pyfallback.attributes import parse_attributes
 
         text = self._blob.decode("utf-8", errors="replace")
-        pairs, _obs = parse_attributes(text, compat_whole_value_quotes=self._compat_quotes)
+        pairs, _obs = parse_attributes(
+            text, compat_whole_value_quotes=self._compat_quotes, keep_spaces=self._keep_spaces
+        )
         for k, v, _idx in pairs:
             self._d.setdefault(k, []).append(v)
         _drop_lone_empty_values(self._d)
@@ -488,6 +494,7 @@ class Feature:
                 blob=blob,
                 dialect_fmt=(self.dialect or {}).get("fmt", "gff3"),
                 compat_quotes=self.attributes._compat_quotes,
+                keep_spaces=self.attributes._keep_spaces,
             )
             source = scratch
         else:
@@ -848,6 +855,7 @@ def feature_from_row(
     sort_attribute_values: bool = False,
     segments=None,
     compat_quotes: bool = False,
+    keep_spaces: bool = False,
 ) -> Feature:
     """Build a ``Feature`` from a DuckDB row tuple. Lazy in attributes.
 
@@ -862,7 +870,8 @@ def feature_from_row(
     projection, which is also what keeps a v1 database readable.
 
     `compat_quotes` reads column 9 as compat-mode ingest did, stripping the
-    quotes around a whole GFF3 value; see `_LazyAttributes`.
+    quotes around a whole GFF3 value, and `keep_spaces` as gffbase 0.3 did;
+    see `_LazyAttributes`.
     """
     (
         fid,
@@ -891,7 +900,7 @@ def feature_from_row(
         "sort_attribute_values": sort_attribute_values,
     }
     if not segments:
-        return _with_quote_rule(
+        return _with_read_rule(
             Feature(
                 start=start,
                 end=end,
@@ -904,6 +913,7 @@ def feature_from_row(
                 **shared,
             ),
             compat_quotes,
+            keep_spaces,
         )
 
     # `seqid`, `source`, `featuretype` and `strand` are invariant across
@@ -912,7 +922,7 @@ def feature_from_row(
     # phase and column 9. That is what makes `str(segment)` reproduce the
     # input line byte for byte.
     parts = [
-        _with_quote_rule(
+        _with_read_rule(
             FeatureSegment(
                 start=seg_start,
                 end=seg_end,
@@ -926,6 +936,7 @@ def feature_from_row(
                 **shared,
             ),
             compat_quotes,
+            keep_spaces,
         )
         for (
             _fid,
@@ -939,7 +950,7 @@ def feature_from_row(
             seg_order,
         ) in segments
     ]
-    return _with_quote_rule(
+    return _with_read_rule(
         MultipartFeature(
             start=start,
             end=end,
@@ -954,14 +965,16 @@ def feature_from_row(
             **shared,
         ),
         compat_quotes,
+        keep_spaces,
     )
 
 
-def _with_quote_rule(feature, compat_quotes: bool):
-    """Apply compat quote reading to a feature whose attributes are unread."""
+def _with_read_rule(feature, compat_quotes: bool, keep_spaces: bool = False):
+    """Have a feature whose attributes are unread read them as ingest did."""
     attrs = feature.attributes
     if compat_quotes and isinstance(attrs, _LazyAttributes) and not attrs._parsed:
         attrs._compat_quotes = True
+        attrs._keep_spaces = keep_spaces
     return feature
 
 

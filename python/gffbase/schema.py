@@ -39,6 +39,20 @@ from gffbase._dbutil import scalar
 # migration touches zero feature rows.
 SCHEMA_VERSION = "2"
 
+#: The `meta` row of a database whose compat-mode ids and values were read from
+#: `ID=g1 ; Name=x` without the space before the semicolon. Up to 0.3 they kept
+#: it (`g1 `). Column 9 is parsed again whenever someone reads a feature's
+#: attributes, and new lines join old ones in `update()`, so a database without
+#: this row goes on being read, checked and extended with the space.
+SPACED_SEMICOLONS = ("spaced_semicolons", "separator")
+
+
+def keeps_spaces(meta: dict) -> bool:
+    """Whether the database with this `meta` was built before `SPACED_SEMICOLONS`."""
+    key, value = SPACED_SEMICOLONS
+    return meta.get(key) != value
+
+
 DDL = """
 CREATE TABLE IF NOT EXISTS features (
     id              VARCHAR NOT NULL,      -- LOGICAL key; FEATURES_PRIMARY_KEY

@@ -1,0 +1,6 @@
+##gff-version 3
+chr1	src	gene	1	900	.	+	.	ID=g1 ; Name=alpha
+chr1	src	mRNA	1	900	.	+	.	ID=t1 ; Parent=g1 ; Name=one
+chr1	src	exon	1	90	.	+	.	ID=e1 ; Parent=t1
+chr1	src	exon	200	290	.	+	.	ID=e2 ; Parent=t1 ; Note="kept" ;
+chr2	src	gene	5	50	.	-	.	ID=g2;Name=beta

@@ -183,7 +183,7 @@ suite on them. CI also runs it on the newest DuckDB 1.5 and 2.x releases.
 Compatibility policy
 ~~~~~~~~~~~~~~~~~~~~
 
-- Databases built by any earlier 0.x release keep opening.
+- Databases built by any earlier 0.x release keep opening, with the IDs and relations they were built with.
 - The documented API changes incompatibly only in a minor release (0.4 to 0.5, say),
   and only after a deprecation warning that has been in at least one minor release.
 - Support for a Python or DuckDB line ends only in a minor release.

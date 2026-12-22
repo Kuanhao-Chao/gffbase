@@ -100,3 +100,69 @@ def test_a_released_database_can_be_changed(released, tmp_path):
         assert [f.id for f in db.region(seqid="chr1", start=450, end=500, featuretype="mRNA")]
         report = gffbase.validate_db(db, level="full")
         assert report.ok, report.violations
+
+
+# --- column 9 with a space on both sides of its semicolons -------------------
+#
+# Up to 0.3.x, `ID=g1 ; Name=x` gave the id `g1 `, and 0.4.0 reads `g1`. A
+# database keeps the ids it was built with, so its column 9 has to be read the
+# way it was read then.
+
+SPACED = RELEASES / "spaced"
+
+
+@pytest.fixture
+def spaced(tmp_path) -> str:
+    path = tmp_path / "spaced.duckdb"
+    path.write_bytes(gzip.decompress((SPACED / "0.3.0-compat.duckdb.gz").read_bytes()))
+    return str(path)
+
+
+def _resolves(db: gffbase.FeatureDB) -> None:
+    """What column 9 says agrees with the ids and edges that are stored."""
+    for feature in db.all_features():
+        assert feature.attributes["ID"] == [feature.id]
+        parents = {p.id for p in db.parents(feature, level=1)}
+        assert parents <= set(feature.attributes.get("Parent", []))
+    report = db.validate(level="full", sample=None)
+    assert report.ok, report
+
+
+def test_ids_a_release_stored_with_a_space_still_resolve(spaced):
+    with gffbase.FeatureDB(spaced, read_only=True) as db:
+        assert {f.id for f in db.all_features()} == {"g1 ", "t1 ", "e1 ", "e2 ", "g2"}
+        assert db["e2 "].attributes["Note"] == ['"kept" ']
+        assert db[db["t1 "].attributes["Parent"][0]].id == "g1 "
+        _resolves(db)
+
+
+def test_an_update_reads_new_lines_as_the_release_did(spaced):
+    new = "chr1\tsrc\tmRNA\t1\t800\t.\t+\t.\tID=t2 ; Parent=g1 ; Name=two\n"
+    with gffbase.FeatureDB(spaced) as db:
+        db.update(new, from_string=True)
+        assert {c.id for c in db.children("g1 ", level=1)} == {"t1 ", "t2 "}
+        _resolves(db)
+    with gffbase.FeatureDB(spaced) as db:
+        db.update([db["g2"]], merge_strategy="replace")
+        _resolves(db)
+
+
+def test_an_edit_keeps_the_ids_a_release_stored(spaced):
+    def note(parent, child):
+        child.attributes["Note"] = "edited"
+        return child
+
+    with gffbase.FeatureDB(spaced) as db:
+        db.add_relation("t1 ", "e1 ", child_func=note)
+        assert db["e1 "].attributes["Note"] == ["edited"]
+        assert db.validate(level="full", sample=None).ok
+
+
+def test_rebuilding_from_the_file_drops_the_space(tmp_path):
+    path = str(tmp_path / "new.duckdb")
+    gffbase.create_db(str(SPACED / "source.gff3"), path).close()
+    with gffbase.FeatureDB(path) as db:
+        assert {f.id for f in db.all_features()} == {"g1", "t1", "e1", "e2", "g2"}
+        db.update("chr1\tsrc\tmRNA\t1\t800\t.\t+\t.\tID=t2 ; Parent=g1\n", from_string=True)
+        assert {c.id for c in db.children("g1", level=1)} == {"t1", "t2"}
+        _resolves(db)

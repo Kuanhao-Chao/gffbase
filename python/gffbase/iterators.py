@@ -26,7 +26,7 @@ import os
 from collections.abc import Iterator
 
 from gffbase import parser as _parser
-from gffbase.feature import Feature, ParsedFeature, _with_quote_rule
+from gffbase.feature import Feature, ParsedFeature, _with_read_rule
 
 #: A transform's return value that drops the feature. gffutils documents "a
 #: value that evaluates to False", and `create_db(transform=...)` already
@@ -121,7 +121,7 @@ class _DataIterator:
         # recursion limit.
         while True:
             pf: ParsedFeature = next(self._inner)
-            feat = _with_quote_rule(
+            feat = _with_read_rule(
                 Feature(
                     seqid=pf.seqid,
                     source=pf.source,

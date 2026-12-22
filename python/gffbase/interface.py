@@ -72,7 +72,7 @@ from gffbase.modes import (
     VALIDATION_GFFUTILS,
     VALIDATION_NCBI,
 )
-from gffbase.schema import SCHEMA_VERSION, WRITE_INDEXES
+from gffbase.schema import SCHEMA_VERSION, WRITE_INDEXES, keeps_spaces
 
 _log = logging.getLogger("gffbase.interface")
 
@@ -590,6 +590,7 @@ class FeatureDB:
         self.mode = meta.get("mode", MODE_COMPAT)
         self.validation = meta.get("validation", VALIDATION_GFFUTILS)
         self.on_error = meta.get("on_error", ON_ERROR_RAISE)
+        self._keep_spaces = keeps_spaces(meta)
         self._rtree_built = meta.get("rtree_built", "false").lower() == "true"
         self._max_depth = int(meta.get("max_depth", "8"))
         # Defensive: confirm the R-tree index actually exists in this DB.
@@ -1006,6 +1007,7 @@ class FeatureDB:
             segments=segments,
             # Read column 9 the way this database's ingest did.
             compat_quotes=self.validation == VALIDATION_GFFUTILS,
+            keep_spaces=self._keep_spaces,
         )
 
     def __getitem__(self, key) -> Feature:
@@ -2704,6 +2706,7 @@ class FeatureDB:
             validation=self.validation,
             on_error=self.on_error,
         )
+        options.keep_spaces = self._keep_spaces
         path, cleanup = _update.source_path(data, options.from_string)
         if path is None:
             return self

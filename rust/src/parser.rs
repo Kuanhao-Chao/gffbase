@@ -66,6 +66,9 @@ pub struct ParseOptions {
     /// `strict`). See `validate::ValidationProfile`.
     pub profile: ValidationProfile,
     pub decode_url_escapes: bool,
+    /// Read `ID=g1 ; Name=x` as gffbase 0.3 did, with the id `g1 `: for new
+    /// lines going into a database that 0.3 built.
+    pub keep_spaces: bool,
 }
 
 /// A simple text source: either a Vec<u8> we own or a Read trait object.
@@ -316,6 +319,7 @@ pub struct RecordIter {
     strict: bool,
     profile: ValidationProfile,
     decode_url_escapes: bool,
+    keep_spaces: bool,
     warnings: Vec<GffError>,
 }
 
@@ -340,6 +344,7 @@ impl RecordIter {
             strict: opts.strict,
             profile: opts.profile,
             decode_url_escapes: opts.decode_url_escapes,
+            keep_spaces: opts.keep_spaces,
             warnings: Vec::new(),
         };
         if !iter.eof {
@@ -751,6 +756,7 @@ impl Iterator for RecordIter {
                 blob_str,
                 self.decode_url_escapes,
                 !self.profile.rejects(),
+                self.keep_spaces,
                 false,
             ) {
                 Ok(parsed) => parsed,
@@ -945,6 +951,7 @@ mod tests {
             strict: false,
             profile: ValidationProfile::Gffutils,
             decode_url_escapes: true,
+            keep_spaces: false,
         }
     }
 

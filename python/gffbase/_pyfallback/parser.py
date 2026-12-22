@@ -656,7 +656,9 @@ def _coord_or_error(s: str, line_no: int, which: str) -> int | None:
     return value
 
 
-def _parse_line_into_feature(line: str, line_no: int, profile: str = "ncbi"):
+def _parse_line_into_feature(
+    line: str, line_no: int, profile: str = "ncbi", keep_spaces: bool = False
+):
     """Parse one line into a ParsedFeature.
 
     Returns ``(feature, violations)``. Under the ``ncbi`` profile the first
@@ -695,7 +697,9 @@ def _parse_line_into_feature(line: str, line_no: int, profile: str = "ncbi"):
     seqid, source, featuretype, start_s, end_s, score, strand, frame = fields[:8]
     blob = fields[8]
     extra = fields[9:]
-    pairs, obs = parse_attributes(blob, compat_whole_value_quotes=not rejects)
+    pairs, obs = parse_attributes(
+        blob, compat_whole_value_quotes=not rejects, keep_spaces=keep_spaces
+    )
     try:
         start = _coord_or_error(start_s, line_no, "start")
         end = _coord_or_error(end_s, line_no, "end")
@@ -746,6 +750,7 @@ def _stream_features(
     warnings: list[dict],
     directives: list[str],
     profile: str = "ncbi",
+    keep_spaces: bool = False,
 ):
     """Two-pass iteration: collect the first `checklines + 1` features and
     their dialect observations, then continue streaming. Behaves identically when the
@@ -819,7 +824,7 @@ def _stream_features(
             fasta_reached = True
             break
         try:
-            feat, violations = _parse_line_into_feature(line, line_no, profile)
+            feat, violations = _parse_line_into_feature(line, line_no, profile, keep_spaces)
         except _gff_format_error_class() as e:
             for violation in getattr(e, "violations", ()):
                 _record(violation)
@@ -880,7 +885,7 @@ def _stream_features(
             # See above: a bare `>` ends the feature section.
             return
         try:
-            feat, violations = _parse_line_into_feature(line, line_no, profile)
+            feat, violations = _parse_line_into_feature(line, line_no, profile, keep_spaces)
         except _gff_format_error_class() as e:
             for violation in getattr(e, "violations", ()):
                 _record(violation)
@@ -908,6 +913,7 @@ class _FallbackIterator:
         force_gff: bool,
         strict: bool = True,
         validation: str = "ncbi",
+        keep_spaces: bool = False,
     ):
         self._warnings: list[dict] = []
         self._directives: list[str] = []
@@ -920,6 +926,7 @@ class _FallbackIterator:
             warnings=self._warnings,
             directives=self._directives,
             profile=validation,
+            keep_spaces=keep_spaces,
         )
         self._dialect: dict | None = None
         self._exhausted = False
@@ -996,9 +1003,12 @@ def parse_file(
     force_gff: bool = False,
     strict: bool = True,
     validation: str = "ncbi",
+    keep_spaces: bool = False,
 ) -> _FallbackIterator:
     stream = _untar(_open(path))
-    return _FallbackIterator(stream, checklines, force_dialect_check, force_gff, strict, validation)
+    return _FallbackIterator(
+        stream, checklines, force_dialect_check, force_gff, strict, validation, keep_spaces
+    )
 
 
 def parse_bytes(
@@ -1008,12 +1018,15 @@ def parse_bytes(
     force_gff: bool = False,
     strict: bool = True,
     validation: str = "ncbi",
+    keep_spaces: bool = False,
 ) -> _FallbackIterator:
     # Keep the stream binary and decode one physical line at a time in
     # `_iter_lines`. That preserves line-aware diagnostics and lets
     # `strict=False` skip one invalid line and continue with the next.
     stream = _untar(io.BytesIO(data))
-    return _FallbackIterator(stream, checklines, force_dialect_check, force_gff, strict, validation)
+    return _FallbackIterator(
+        stream, checklines, force_dialect_check, force_gff, strict, validation, keep_spaces
+    )
 
 
 def detect_dialect(path: str, checklines: int = 10) -> dict:

@@ -84,6 +84,7 @@ from gffbase.schema import (
     POST_LOAD_INDEXES,
     SCHEMA_VERSION,
     SEGMENTS_ALL_VIEW,
+    SPACED_SEMICOLONS,
     build_closure,
 )
 
@@ -1875,6 +1876,7 @@ def _build_database(
         force_gff=options.force_gff,
         validation=options.resolved_mode.validation,
         strict=options.resolved_mode.raises,
+        _keep_spaces=options.keep_spaces,
     )
     seqid_to_y: dict = {}
     builder = _ArrowBatchBuilder(seqid_to_y, has_spatial=has_spatial)
@@ -2936,6 +2938,7 @@ def _write_meta(
             ("mode", resolved_mode.mode),
             ("validation", resolved_mode.validation),
             ("on_error", resolved_mode.on_error),
+            SPACED_SEMICOLONS,
         ]
     )
     con.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", rows)

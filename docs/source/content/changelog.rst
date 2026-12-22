@@ -222,7 +222,9 @@ Fixed
   separator, so a feature edited in such a file was written back with it.
   Compat mode now reads the space before each ``;`` as part of the separator,
   as gffutils does, in the Rust parser and the pure-Python fallback alike;
-  strict mode still keeps every byte.
+  strict mode still keeps every byte. A database that an earlier version built
+  from such a file keeps its IDs, and ``update()`` reads new lines the same way
+  for it. Build it again to get ``g1``.
 
 - **The pure-Python fallback worded its messages unlike the Rust parser.**
   Its error and warning ``message`` began with "line N: ", which the Rust

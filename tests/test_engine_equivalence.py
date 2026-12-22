@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import pytest
 from gffbase import native_available, parse_gff
+from gffbase.parser import parse_bytes
 
 
 @pytest.mark.skipif(not native_available(), reason="Rust extension not built")
@@ -89,6 +90,15 @@ def test_the_space_before_a_spaced_semicolon_is_separator_not_value(tmp_path, en
     assert compat[0].attributes_pairs == [("ID", "g1", 0), ("Note", "a ", 0), ("Name", "x", 0)]
     strict = list(parse_gff(str(path), engine=engine))
     assert strict[0].attributes_pairs[0] == ("ID", "g1 ", 0)
+
+    # As 0.3 read it, for `update()` on a database that 0.3 built.
+    text = path.read_bytes()
+    for records in (
+        parse_gff(str(path), engine=engine, validation="gffutils", _keep_spaces=True),
+        parse_bytes(text, engine=engine, validation="gffutils", _keep_spaces=True),
+    ):
+        pairs = [record.attributes_pairs for record in records]
+        assert pairs == [[("ID", "g1 ", 0), ("Note", "a  ", 0), ("Name", "x ", 0)]]
 
 
 def test_a_file_with_spaced_semicolons_reads_and_writes_as_gffutils_does(tmp_path):

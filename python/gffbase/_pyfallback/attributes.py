@@ -28,7 +28,7 @@ from gffbase.dialect import default_dialect
 
 
 def parse_attributes(
-    blob: str, *, compat_whole_value_quotes: bool = False
+    blob: str, *, compat_whole_value_quotes: bool = False, keep_spaces: bool = False
 ) -> tuple[list[tuple[str, str, int]], dict]:
     """Parse column 9, optionally emulating gffutils's quoted GFF3 quirk.
 
@@ -58,8 +58,9 @@ def parse_attributes(
     segments = _split_top_level_semicolons(blob, obs)
     # `ID=g1 ; Name=x` spaces its semicolons, and gffutils splits on ` ; `:
     # the space before each `;` is separator spelling, not the value's last
-    # byte. Kept, it named `g1 `. Compat only; strict keeps every byte.
-    spaced_semicolons = compat_whole_value_quotes and " ; " in blob
+    # byte. Kept, it named `g1 `. Compat only; strict keeps every byte, and
+    # `keep_spaces` reads as gffbase 0.3 did, for a database that 0.3 built.
+    spaced_semicolons = compat_whole_value_quotes and not keep_spaces and " ; " in blob
     last = len(segments) - 1
 
     pairs: list[tuple[str, str, int]] = []

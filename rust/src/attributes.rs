@@ -36,7 +36,13 @@ pub fn parse_attributes(
     decode_url_escapes: bool,
     compat_whole_value_quotes: bool,
 ) -> Result<ParsedAttributes, String> {
-    parse_attributes_observing(blob, decode_url_escapes, compat_whole_value_quotes, true)
+    parse_attributes_observing(
+        blob,
+        decode_url_escapes,
+        compat_whole_value_quotes,
+        false,
+        true,
+    )
 }
 
 /// As `parse_attributes`. With `observe` false the returned dialect is
@@ -48,6 +54,7 @@ pub fn parse_attributes_observing(
     blob: &str,
     decode_url_escapes: bool,
     compat_whole_value_quotes: bool,
+    keep_spaces: bool,
     observe: bool,
 ) -> Result<ParsedAttributes, String> {
     let mut out: AttributePairs = Vec::new();
@@ -79,8 +86,9 @@ pub fn parse_attributes_observing(
     let segments = split_top_level_semicolons(blob, &mut obs);
     // `ID=g1 ; Name=x` spaces its semicolons, and gffutils splits on ` ; `:
     // the space before each `;` is separator spelling, not the value's last
-    // byte. Kept, it named `g1 `. Compat only; strict keeps every byte.
-    let spaced_semicolons = compat_whole_value_quotes && blob.contains(" ; ");
+    // byte. Kept, it named `g1 `. Compat only; strict keeps every byte, and
+    // `keep_spaces` reads as gffbase 0.3 did, for a database that 0.3 built.
+    let spaced_semicolons = compat_whole_value_quotes && !keep_spaces && blob.contains(" ; ");
     let last = segments.len().saturating_sub(1);
 
     // Each key with its value count so far, in first-seen order. A line has a

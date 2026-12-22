@@ -735,11 +735,13 @@ def _inv12_attributes_reparse(con, sample: int | None):
     Sampled rather than exhaustive: it is the one check that costs per feature.
     """
     from gffbase.feature import _LazyAttributes
+    from gffbase.schema import keeps_spaces
 
     # Re-parse the way ingest parsed: a compat database stripped the quotes
     # around whole GFF3 values (gffutils' reading), a strict one kept them.
-    row = fetch_one(con, "SELECT value FROM meta WHERE key = 'validation'")
-    compat_quotes = row is None or row[0] != "ncbi"
+    meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+    compat_quotes = meta.get("validation") != "ncbi"
+    keep_spaces = keeps_spaces(meta)
 
     predicate = "attributes_blob IS NOT NULL AND is_synthetic = FALSE"
     eligible_sql = f"SELECT id, file_order FROM features WHERE {predicate} ORDER BY file_order"
@@ -777,7 +779,9 @@ def _inv12_attributes_reparse(con, sample: int | None):
         # a violation for behaviour that is exactly right.
         reparsed = {
             k: list(v)
-            for k, v in _LazyAttributes(blob=current_blob, compat_quotes=compat_quotes).items()
+            for k, v in _LazyAttributes(
+                blob=current_blob, compat_quotes=compat_quotes, keep_spaces=keep_spaces
+            ).items()
             if v
         }
         if reparsed != stored:

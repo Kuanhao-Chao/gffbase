@@ -288,6 +288,9 @@ all of them name, and if the lines name different parents it is linked to each.
      - how many features span more than one line
    * - ``rtree_built``
      - whether ``bbox`` and its index exist
+   * - ``spaced_semicolons``
+     - ``separator`` if the space before each semicolon in ``ID=g1 ; Name=x`` was read as part of the
+       separator. Missing from databases built before 0.4.0, which kept it in the value
    * - ``raw_id_valid``, ``attributes_ord_valid``
      - ``false`` in a database upgraded from version 1, which did not store ``raw_id`` or
        ``attributes.ord``

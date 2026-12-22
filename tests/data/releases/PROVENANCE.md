@@ -16,6 +16,10 @@ All four come from `source.gff3` in this directory, with DuckDB 1.5.5, PyArrow
 27.0.0 and Python 3.12 on macOS arm64. They are stored gzipped, because DuckDB
 allocates about 6 MB for each.
 
+`spaced/0.3.0-compat.duckdb.gz` was built by gffbase 0.3.0 in the same way, without an R-tree, from
+`spaced/source.gff3`, whose column 9 has spaces on both sides of its semicolons. 0.3.0 kept the space in the IDs
+(`g1 `) and 0.4.0 doesn't, so the database has to be read the way it was built. It needs no copy from later releases.
+
 ## Adding a release
 
 Once a version is on PyPI, build its two files with that wheel:

@@ -137,6 +137,7 @@ def parse_gff(
     strict: bool = True,
     validation: str = "ncbi",
     engine: str | None = "auto",
+    _keep_spaces: bool = False,
 ) -> _Iterator:
     """Parse a GFF3/GTF file, plain text or gzip (recognized by content, so
     ``.bgz`` and extensionless files work; bgzip's multiple members are read).
@@ -171,6 +172,7 @@ def parse_gff(
             strict=strict,
             validation=validation,
             ignore_url_escape_characters=constants.ignore_url_escape_characters,
+            keep_spaces=_keep_spaces,
         )
         return _Iterator(it, native=True)
     it = _pyparser.parse_file(
@@ -180,6 +182,7 @@ def parse_gff(
         force_gff=force_gff,
         strict=strict,
         validation=validation,
+        keep_spaces=_keep_spaces,
     )
     return _Iterator(it, native=False)
 
@@ -193,6 +196,7 @@ def parse_bytes(
     strict: bool = True,
     validation: str = "ncbi",
     engine: str | None = "auto",
+    _keep_spaces: bool = False,
 ) -> _Iterator:
     """Parse GFF3 or GTF held in memory as UTF-8 text. For gzip, use `parse_gff`.
 
@@ -214,6 +218,7 @@ def parse_bytes(
             strict=strict,
             validation=validation,
             ignore_url_escape_characters=constants.ignore_url_escape_characters,
+            keep_spaces=_keep_spaces,
         )
         return _Iterator(it, native=True)
     it = _pyparser.parse_bytes(
@@ -223,6 +228,7 @@ def parse_bytes(
         force_gff=force_gff,
         strict=strict,
         validation=validation,
+        keep_spaces=_keep_spaces,
     )
     return _Iterator(it, native=False)
 
