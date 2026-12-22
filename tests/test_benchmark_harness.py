@@ -1670,12 +1670,25 @@ def test_full_gate_rejects_invalid_wheel_build_tag(build_tag):
     assert benchmark_results_evidence_error(payload) is not None
 
 
+def test_the_harness_accepts_a_run_on_every_supported_python():
+    """The list is spelled out in `common.py`; 3.15 was declared without it,
+    and a campaign run there would have been refused as invalid evidence."""
+    from benchmarks import common
+
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    declared = re.findall(r'"Programming Language :: Python :: 3\.(\d+)"', text)
+    assert declared
+    for minor in declared:
+        assert common._python_runtime_version(f"3.{minor}.1") == (3, int(minor))
+    assert common._python_runtime_version(f"3.{int(declared[-1]) + 1}.0") is None
+
+
 @pytest.mark.parametrize(
     ("python_tag", "python_version", "matches"),
     [
         ("cp310", "3.11.16", True),  # a 0.3.x wheel: the published measurements
         ("cp311", "3.11.16", True),  # a 0.4.0 wheel at its floor
-        ("cp311", "3.14.2", True),
+        ("cp311", "3.15.3", True),
         ("cp312", "3.11.16", False),  # a floor above the runtime cannot load
     ],
 )
@@ -1911,7 +1924,7 @@ def test_full_gate_rejects_noncanonical_timestamp_chronology():
     assert benchmark_results_evidence_error(payload) is not None
 
 
-@pytest.mark.parametrize("python_version", ["3.9.19", "3.10.14", "3.15.0", "3.99.1", "3.013.5"])
+@pytest.mark.parametrize("python_version", ["3.9.19", "3.10.14", "3.16.0", "3.99.1", "3.013.5"])
 def test_full_gate_requires_canonical_supported_python_runtime(python_version):
     from benchmarks.common import benchmark_results_evidence_error
 

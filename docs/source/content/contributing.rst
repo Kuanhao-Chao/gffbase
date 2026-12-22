@@ -51,7 +51,7 @@ By participating in this project, you agree to abide by our
 
 You will need:
 
-- **Python 3.11 – 3.14** (any one of them; the CI matrix tests 3.11 / 3.12 / 3.14)
+- **Python 3.11 to 3.15**, any one of them. CI tests all five.
 - **Rust >= 1.83** with ``cargo`` on ``$PATH``. Install via
   `rustup <https://rustup.rs/>`__.
 
@@ -63,7 +63,7 @@ Verify:
 
 .. code-block:: bash
 
-   python --version          # 3.11-3.14
+   python --version          # 3.11-3.15
    rustc --version           # >= 1.83
    maturin --version         # ≥ 1.5
 

@@ -18,7 +18,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -483,7 +487,7 @@ def test_reusable_qualification_has_the_literal_supported_compatibility_matrix()
     matrix = job["strategy"]["matrix"]
     assert matrix == {
         "os": ["ubuntu-latest", "macos-latest", "windows-latest"],
-        "python-version": ["3.11", "3.12", "3.13", "3.14"],
+        "python-version": ["3.11", "3.12", "3.13", "3.14", "3.15"],
         "spatial": ["rtree", "btree"],
     }
     assert job["runs-on"] == "${{ matrix.os }}"
@@ -562,7 +566,7 @@ def test_ci_pins_a_duckdb_1_and_a_duckdb_2_cell_beside_the_floating_matrix():
     matrix = job["strategy"]["matrix"]
     assert matrix["duckdb"] == ["floating"]
     # The floor, a middle version and the newest; Windows runs at the floor.
-    assert matrix["python-version"] == ["3.11", "3.12", "3.14"]
+    assert matrix["python-version"] == ["3.11", "3.13", "3.15"]
     windows_excluded = {
         str(e["python-version"])
         for e in matrix.get("exclude") or []
@@ -574,9 +578,12 @@ def test_ci_pins_a_duckdb_1_and_a_duckdb_2_cell_beside_the_floating_matrix():
     } == {
         ("ubuntu-latest", "3.12", "rtree", "1.5"),
         ("ubuntu-latest", "3.12", "btree", "1.5"),
-        ("ubuntu-latest", "3.13", "rtree", "2"),
-        ("ubuntu-latest", "3.13", "btree", "2"),
+        ("ubuntu-latest", "3.14", "rtree", "2"),
+        ("ubuntu-latest", "3.14", "btree", "2"),
     }
+    # Between them, the floating and pinned cells run every supported Python.
+    tested = {*matrix["python-version"], *(i["python-version"] for i in matrix["include"])}
+    assert tested == set(_supported_pythons())
     steps = {step.get("name", ""): step for step in job["steps"]}
     pin = steps["Pin DuckDB ${{ matrix.duckdb }}"]
     assert pin["if"] == "matrix.duckdb != 'floating'"
@@ -724,12 +731,29 @@ def test_reusable_artifact_workflow_builds_each_release_target_once():
     assert not unguarded, f"uploads that would silently ship nothing: {unguarded}"
 
 
+def _supported_pythons() -> list[str]:
+    """The versions `pyproject.toml` declares a classifier for."""
+    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    return re.findall(r'"Programming Language :: Python :: (3\.\d+)"', text)
+
+
+def test_every_declared_python_is_in_every_full_matrix():
+    declared = _supported_pythons()
+    assert declared[0] == "3.11" and declared[-1] == "3.15"
+    for filename, job in (
+        ("qualification.yml", "compatibility"),
+        ("release-artifacts.yml", "wheel-smoke"),
+    ):
+        matrix = _workflow(filename)["jobs"][job]["strategy"]["matrix"]
+        assert matrix["python-version"] == declared, filename
+
+
 def test_every_release_wheel_is_install_tested_on_every_supported_python():
     workflow = _workflow("release-artifacts.yml")
     job = workflow["jobs"]["wheel-smoke"]
     matrix = job["strategy"]["matrix"]
     assert matrix["target"] == sorted(PLATFORMS_FOR_WORKFLOW)
-    assert matrix["python-version"] == ["3.11", "3.12", "3.13", "3.14"]
+    assert matrix["python-version"] == ["3.11", "3.12", "3.13", "3.14", "3.15"]
     mapping = {item["target"]: item["runner"] for item in matrix["include"]}
     assert mapping == PLATFORMS_FOR_WORKFLOW
     commands = _commands(job)
@@ -1004,3 +1028,84 @@ def test_no_job_reads_a_needs_output_it_does_not_depend_on(filename: str) -> Non
                     )
 
     assert not offenders, "\n".join(sorted(set(offenders)))
+
+
+def test_the_weekly_run_tests_the_duckdb_preview():
+    """DuckDB 2.0 broke gffbase for new installs the day it came out. Its
+    preview builds had carried the change for weeks."""
+    job = _workflow("property.yml")["jobs"]["duckdb-preview"]
+    assert job.get("permissions") is None, "it inherits the read-only default"
+    commands = _commands(job)
+    assert "pip install --pre --upgrade 'duckdb!=2.0.0'" in commands
+    assert "duckdb.__version__" in commands
+    assert re.search(r"^pytest\b", commands, re.M)
+
+
+def test_a_failed_weekly_run_is_reported_by_one_job_that_can_only_write_issues():
+    """Nine weekly runs in a row failed before anyone looked. Only the
+    reporter may write, and it runs no code from the repository."""
+    workflow = _workflow("property.yml")
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    report = jobs["report"]
+    assert set(report["needs"]) == set(jobs) - {"report"}
+    assert report["permissions"] == {"issues": "write"}
+    assert not [s for s in report["steps"] if "uses" in s]
+    assert all("permissions" not in job for name, job in jobs.items() if name != "report")
+    condition = report["if"]
+    assert "!cancelled()" in condition and "refs/heads/main" in condition
+    for name in report["needs"]:
+        assert f"needs.{name}.result != 'success'" in condition
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on Linux")
+@pytest.mark.parametrize(
+    ("open_issues", "expected"),
+    [
+        ([], ["create"]),
+        ([{"number": 7, "title": "Weekly tests are slow"}], ["create"]),
+        ([{"number": 7, "title": "Other"}, {"number": 9, "title": "TITLE"}], ["comment", "9"]),
+    ],
+    ids=["none open", "an unrelated one", "already open"],
+)
+def test_the_weekly_report_keeps_to_one_open_issue(tmp_path, open_issues, expected):
+    """The step's own script, against a `gh` that records what it is asked."""
+    step = _workflow("property.yml")["jobs"]["report"]["steps"][0]
+    title = step["env"]["TITLE"]
+    listing = json.dumps(
+        [{**i, "title": title if i["title"] == "TITLE" else i["title"]} for i in open_issues]
+    )
+    (tmp_path / "issues.json").write_text(listing)
+    fake = tmp_path / "gh"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib, sys\n"
+        "here = pathlib.Path(__file__).parent\n"
+        "args = sys.argv[1:]\n"
+        "if args[:2] == ['issue', 'list']:\n"
+        "    title = os.environ['TITLE']\n"
+        "    assert 'env.TITLE' in args[args.index('--jq') + 1]\n"
+        "    found = json.loads((here / 'issues.json').read_text())\n"
+        "    print(next((i['number'] for i in found if i['title'] == title), ''))\n"
+        "else:\n"
+        "    (here / 'call.json').write_text(json.dumps(args))\n"
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "GH_TOKEN": "unused",
+        "GH_REPO": "owner/name",
+        "TITLE": title,
+        "RUN_URL": "https://example.invalid/run/1",
+        "PROPERTY": "success",
+        "PREVIEW": "failure",
+    }
+    assert set(step["env"]) == set(env) - {"PATH"}
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+
+    call = json.loads((tmp_path / "call.json").read_text())
+    assert call[0] == "issue"
+    assert call[1 : 1 + len(expected)] == expected
+    body = call[call.index("--body") + 1]
+    assert "https://example.invalid/run/1" in body
+    assert "DuckDB preview: failure" in body

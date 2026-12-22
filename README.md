@@ -28,7 +28,7 @@ pip install gffbase
 ```
 
 Universal `abi3` wheels: one binary per platform covers CPython 3.11 through
-3.14, and no Rust toolchain is needed. Source and development builds are in the
+3.15, and no Rust toolchain is needed. Source and development builds are in the
 [installation guide](https://khchao.com/gffbase/content/installation.html).
 
 > **0.3.1 is the current release**, for DuckDB 2: on Python 3.11 and later,

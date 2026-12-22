@@ -44,6 +44,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering",
@@ -60,7 +61,7 @@ dependencies = [
     # runs the suite against, so they are enforced rather than asserted -- the
     # comment here used to cite that job before it existed. Both projects
     # dropped Python 3.9 before these releases, so a single dependency set
-    # covers the whole supported 3.11-3.14 range with no environment markers.
+    # covers the whole supported 3.11-3.15 range with no environment markers.
     #
     # `!=2.0.0`: DuckDB 2.0.0 could miss rows holding NULL values when
     # filtering tables in files DuckDB 1.x wrote -- every gffbase database
@@ -183,7 +184,7 @@ module-name    = "gffbase._native"
 python-source  = "python"
 features       = ["pyo3/extension-module"]
 strip          = true
-# Build an abi3 wheel so a single artifact works for CPython 3.11-3.14.
+# Build an abi3 wheel so a single artifact works for CPython 3.11-3.15.
 bindings       = "pyo3"
 # Maturin's sdist builder uses its own include rules (it does NOT honor
 # MANIFEST.in). Bundle the test fixtures + LICENSE so users can rebuild

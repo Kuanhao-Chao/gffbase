@@ -16,7 +16,7 @@ Installation
    pip install gffbase
 
 GFFBase publishes abi3 wheels: one binary per platform covers CPython 3.11
-through 3.14, and installing one needs no Rust toolchain.
+through 3.15, and installing one needs no Rust toolchain.
 
 .. list-table::
    :header-rows: 1
@@ -159,7 +159,7 @@ Supported versions
    * - 
      - Supported
    * - Python
-     - 3.11, 3.12, 3.13, 3.14
+     - 3.11, 3.12, 3.13, 3.14, 3.15
    * - DuckDB
      - ≥ 1.4.1, except 2.0.0
    * - PyArrow

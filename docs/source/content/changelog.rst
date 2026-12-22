@@ -224,13 +224,20 @@ Fixed
 Testing and CI
 ~~~~~~~~~~~~~~
 
-- **Python 3.11 is the floor everywhere.** CI tests 3.11, 3.12 and 3.14, with
-  Windows on 3.11; the qualification and release-wheel jobs cover 3.11 through
-  3.14; the floors job runs DuckDB 1.4.1 and PyArrow 18.1.0 on 3.11. Every
-  floating cell now resolves DuckDB 2, so the pinned DuckDB 1.5 cells and the
-  floors job keep 1.x tested. A test checks that ``requires-python``, the
-  classifiers, the wheel tag, mypy, ruff and the release inspector state the
-  same floor.
+- **Python 3.15 is supported and tested.** The one wheel per platform covers it.
+  CI runs every supported Python, 3.11 to 3.15, on Linux, and the qualification
+  and release-wheel jobs run all five on every platform. pybedtools has no 3.15
+  wheel yet, so ``gffbase[pybedtools]``, ``[plot]`` and ``[all]`` compile it there,
+  which needs a C++ compiler and the zlib headers.
+- **Python 3.11 is the floor everywhere.** The floors job runs DuckDB 1.4.1 and
+  PyArrow 18.1.0 on 3.11, and Windows CI runs on 3.11. Every floating cell now
+  resolves DuckDB 2, so the pinned DuckDB 1.5 cells and the floors job keep 1.x
+  tested. A test checks that ``requires-python``, the classifiers, the wheel tag,
+  mypy, ruff and the release inspector state the same floor.
+- **A DuckDB release that breaks gffbase is found before it is out.** A weekly
+  job runs the suite on DuckDB's newest preview build. When the weekly run
+  fails, it opens a GitHub issue, or comments on the one already open.
+- **GitHub Actions moved to their Node 24 versions,** still pinned by commit.
 
 .. _changelog--unreleased-documentation:
 

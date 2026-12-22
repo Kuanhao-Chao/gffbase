@@ -1968,7 +1968,7 @@ def _validation_warning_is_valid(value: object) -> bool:
 def _python_runtime_version(value: object) -> tuple[int, int] | None:
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"3\.(11|12|13|14)\.(?:0|[1-9]\d*)", value)
+    match = re.fullmatch(r"3\.(11|12|13|14|15)\.(?:0|[1-9]\d*)", value)
     if not match:
         return None
     return 3, int(match.group(1))
