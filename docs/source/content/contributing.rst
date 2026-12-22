@@ -6,9 +6,8 @@ Contributing to GFFBase
 GFFBase is a Python package with a parser written in Rust. The Python code is in ``python/gffbase/``, the
 Rust code in ``rust/``, and most changes touch only one of them.
 
-Report bugs and suggest features in the `issue tracker <https://github.com/Kuanhao-Chao/gffbase/issues>`__.
-Ask questions in the `discussions <https://github.com/Kuanhao-Chao/gffbase/discussions>`__. Report security
-problems :doc:`privately <security>`. Everyone taking part follows the
+Report bugs, suggest features and ask questions in the
+`issue tracker <https://github.com/Kuanhao-Chao/gffbase/issues>`__. Report security problems :doc:`privately <security>`. Everyone taking part follows the
 `Code of Conduct <https://github.com/Kuanhao-Chao/gffbase/blob/main/CODE_OF_CONDUCT.md>`__.
 
 .. _contributing--set-up:

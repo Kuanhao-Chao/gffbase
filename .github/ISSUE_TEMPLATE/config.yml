@@ -1,8 +1,6 @@
-blank_issues_enabled: false
+# Blank issues are for questions: the repository has no Discussions.
+blank_issues_enabled: true
 contact_links:
-  - name: Question
-    url: https://github.com/Kuanhao-Chao/gffbase/discussions
-    about: Ask how to do something, or talk through a design.
   - name: Moving from gffutils
     url: https://khchao.com/gffbase/content/migration.html
     about: What stays the same, what differs, and how to change a slow loop.

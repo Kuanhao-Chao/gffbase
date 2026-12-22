@@ -6,8 +6,7 @@ labels: ["enhancement", "triage"]
 assignees: []
 ---
 
-<!-- The roadmap lists what is already planned: https://khchao.com/gffbase/content/roadmap.html
-For "how do I ...?", ask in the discussions: https://github.com/Kuanhao-Chao/gffbase/discussions -->
+<!-- The roadmap lists what is already planned: https://khchao.com/gffbase/content/roadmap.html -->
 
 ## What you want to do
 
