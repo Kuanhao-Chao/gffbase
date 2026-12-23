@@ -21,6 +21,8 @@ Centralized so the ingestion engine and tests share one source of truth.
 
 from __future__ import annotations
 
+from gffbase._dbutil import scalar
+
 # Schema version, recorded in `meta` and checked by `FeatureDB.__init__`.
 #
 # v2 adds the storage a *discontinuous* (multipart) GFF3 feature needs: several
@@ -608,7 +610,8 @@ def build_closure(con, max_depth: int) -> None:
     try:
         con.execute("INSERT INTO __closure_walk SELECT DISTINCT parent, child, 1 FROM edges")
         for depth in range(2, max_depth + 1):
-            (added,) = con.execute(
+            added = scalar(
+                con,
                 """
                 INSERT INTO __closure_walk
                 SELECT DISTINCT w.ancestor, e.child, ?
@@ -619,7 +622,7 @@ def build_closure(con, max_depth: int) -> None:
                                   WHERE x.ancestor = w.ancestor AND x.descendant = e.child)
                 """,
                 [depth, depth - 1],
-            ).fetchone()
+            )
             if not added:
                 break
         con.execute(

@@ -168,9 +168,172 @@ def test_running_out_at_the_ceiling_is_an_error(tmp_path):
     def step():
         raise duckdb.OutOfMemoryException("out of memory")
 
-    with pytest.raises(duckdb.OutOfMemoryException):
+    with pytest.raises(duckdb.OutOfMemoryException, match=r"\(its default\)") as info:
         budget.run(step)
     assert budget.limit == budget.ceiling
+    # Not DuckDB's text alone: where it spills, and what to change.
+    assert str(tmp_path / "c.duckdb.tmp") in str(info.value)
+    assert "pragmas={'temp_directory'" in str(info.value)
+    assert str(info.value.__cause__) == "out of memory"
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConnection:
+    """Just enough of a DuckDB connection for `_MemoryBudget`.
+
+    `current_setting(...)` reads answer from `settings`. `fail` maps a
+    statement's first word(s) and its occurrence (1 for its first run) to the
+    exception that run raises -- which is how a database DuckDB invalidated
+    behaves: one statement runs out of memory, and the ones after it fail.
+    """
+
+    KINDS = ("BEGIN", "COMMIT", "ROLLBACK", "CHECKPOINT", "SET memory_limit")
+
+    def __init__(self, settings: dict, fail: dict):
+        self.settings = settings
+        self.fail = fail
+        self.seen: dict[str, int] = {}
+
+    def execute(self, sql, params=None):
+        import re
+
+        setting = re.fullmatch(r"SELECT current_setting\('(\w+)'\)", sql)
+        if setting:
+            return _Rows([(self.settings[setting.group(1)],)])
+        kind = next((k for k in self.KINDS if sql.startswith(k)), sql)
+        self.seen[kind] = self.seen.get(kind, 0) + 1
+        exc = self.fail.get((kind, self.seen[kind]))
+        if exc is not None:
+            raise exc
+        return _Rows([])
+
+
+def _settings(tmp_path) -> dict:
+    return {
+        "memory_limit": "4.0 GiB",
+        "temp_directory": str(tmp_path / "b.duckdb.tmp"),  # not created until DuckDB spills
+        "max_temp_directory_size": "90% of available disk space",
+    }
+
+
+INVALIDATED = (
+    "FATAL Error: Failed: database has been invalidated because of a previous fatal error."
+)
+
+
+def test_an_invalidated_database_after_running_out_is_reported_as_running_out(tmp_path):
+    """F11, as T14d hit it on a nearly full disk: a step ran out, the rollback
+    before its retry ran out too, DuckDB invalidated the database, and what
+    surfaced was the next BEGIN's FatalException -- nothing about memory,
+    the disk, or what to change."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path),
+        {
+            ("ROLLBACK", 1): duckdb.OutOfMemoryException("Out of Memory Error: rollback"),
+            ("BEGIN", 2): duckdb.FatalException(INVALIDATED),
+        },
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    first = duckdb.OutOfMemoryException("Out of Memory Error: failed to offload data block")
+
+    def step():
+        raise first
+
+    with pytest.raises(duckdb.OutOfMemoryException) as info:
+        budget.stage(step, {})
+    message = str(info.value)
+    assert info.value.__cause__ is first
+    assert "at a memory limit of 1.0 GiB" in message  # the retry's, below the 4.0 GiB default
+    assert "invalidated the database" in message and INVALIDATED in message
+    assert f"spills to {tmp_path / 'b.duckdb.tmp'}, on a disk with " in message
+    assert " GiB free (max_temp_directory_size: 90% of available disk space)" in message
+    assert "pragmas={'temp_directory'" in message and "pragmas={'memory_limit'" in message
+
+
+def test_a_checkpoint_that_runs_out_is_reported_as_running_out(tmp_path):
+    """A checkpoint that runs out is a FatalException outright, and putting
+    the step limit back then fails as well; that second failure must not
+    replace the error that explains the first."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path),
+        {
+            ("CHECKPOINT", 1): duckdb.FatalException(
+                INVALIDATED + ' Original error: "Out of Memory Error: could not allocate block"'
+            ),
+            ("SET memory_limit", 3): duckdb.FatalException(INVALIDATED),
+        },
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    with pytest.raises(duckdb.OutOfMemoryException, match=r"of 4\.0 GiB \(its default\)"):
+        budget.checkpoint()
+
+
+def test_a_fatal_error_unrelated_to_memory_is_left_alone(tmp_path):
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    budget = _MemoryBudget(
+        _FakeConnection(_settings(tmp_path), {}), str(tmp_path / "b.duckdb"), None
+    )
+
+    def step():
+        raise duckdb.FatalException("FATAL Error: I/O error writing block")
+
+    with pytest.raises(duckdb.FatalException, match="I/O error"):
+        budget.run(step)
+
+
+@pytest.mark.parametrize("later", ["run", "stage", "checkpoint"])
+def test_a_fatal_error_after_a_recovered_shortage_is_left_alone(tmp_path, later):
+    """Running out in one step and recovering says nothing about a fatal error
+    in a later one. A step that ran out and succeeded at twice the limit left
+    its error behind, and the next FatalException -- here a full disk while
+    checkpointing -- was reported as running out of memory, with advice about
+    `memory_limit` and the old error as its cause."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    disk_full = duckdb.FatalException(
+        "FATAL Error: Failed to create checkpoint because of error: "
+        "Could not write file: No space left on device"
+    )
+    con = _FakeConnection(_settings(tmp_path), {("CHECKPOINT", 1): disk_full})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+        return "done"
+
+    assert budget.stage(short_once, {}) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+
+    def fails():
+        raise disk_full
+
+    with pytest.raises(duckdb.FatalException, match="No space left on device") as info:
+        if later == "run":
+            budget.run(fails)
+        elif later == "stage":
+            budget.stage(fails, {})
+        else:
+            budget.checkpoint()
+    assert info.value is disk_full
 
 
 @pytest.mark.parametrize(
@@ -285,3 +448,23 @@ def test_a_handle_opened_on_a_file_uses_the_same_default(tmp_path, monkeypatch):
     assert opened() == min(DEFAULT_THREADS, os.cpu_count() or 1)
     monkeypatch.setenv("GFFBASE_THREADS", "2")
     assert opened() == 2
+
+
+def test_a_fatal_error_building_the_rtree_is_not_a_reason_to_go_without(tmp_path):
+    """`_finalize_rtree` falls back to the B-tree on an ordinary error, but a
+    FatalException means DuckDB invalidated the database; it has to reach
+    `_MemoryBudget.run`, not be taken for "no R-tree"."""
+    import duckdb
+    from gffbase.ingest import _finalize_rtree
+
+    class Invalidated:
+        def execute(self, sql, params=None):
+            raise duckdb.FatalException(INVALIDATED)
+
+    class NoSpatial:
+        def execute(self, sql, params=None):
+            raise duckdb.CatalogException("Catalog Error: unknown index type RTREE")
+
+    with pytest.raises(duckdb.FatalException):
+        _finalize_rtree(Invalidated())
+    assert _finalize_rtree(NoSpatial()) is False

@@ -1,6 +1,6 @@
 [package]
 name = "gffbase-core"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 # Minimum supported rustc. This is the toolchain the `lint` CI job compiles
 # the whole crate with (`cargo clippy --locked --all-targets`), so the claim is
@@ -36,10 +36,10 @@ path = "src/lib.rs"
 # be run locally at all on the platform CONTRIBUTING tells you to run them on.
 pyo3   = { version = "0.29", features = ["abi3-py310"] }
 memchr = "2.7"
-# No memmap2. It was declared and never used -- `parser.rs` reads plain input
-# with `read_to_end` and streams gzip through flate2, and there is no `Mmap`
-# anywhere in the crate. An unused dependency is still compiled, still locked,
-# and still part of the supply chain of every published wheel.
+# No memmap2. It was declared and never used -- `parser.rs` streams plain and
+# gzip input alike through a ~1 MiB window (gzip via flate2), and there is no
+# `Mmap` anywhere in the crate. An unused dependency is still compiled, still
+# locked, and still part of the supply chain of every published wheel.
 flate2 = "1.0"
 
 [profile.release]

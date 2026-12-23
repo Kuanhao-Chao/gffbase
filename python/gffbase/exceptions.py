@@ -108,6 +108,10 @@ class SchemaVersionError(ValueError):
     ``meta.schema_version`` is unintelligible. An older version is not an error:
     it degrades to a read-only compatibility mode instead.
 
+    Also raised when the *file* is newer than the installed DuckDB can read: a
+    database built under DuckDB 2.x cannot be opened by DuckDB 1.x. DuckDB's own
+    error for that names only a storage version number.
+
     This exists because the version was previously written and never read, so a
     schema mismatch surfaced as a missing-column error from whichever query
     happened to run first -- or, worse, as a silently wrong answer from one that

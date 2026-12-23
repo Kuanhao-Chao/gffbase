@@ -28,6 +28,12 @@ not only in a message.
 
 from __future__ import annotations
 
+import gzip
+import logging
+import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import gffbase
@@ -350,6 +356,28 @@ def test_validate_reports_a_corrupt_database(db_path, capsys):
     assert code == 1
 
 
+def test_validate_prints_ok_only_for_the_invariants_that_held(db_path, capsys, caplog):
+    """A check that found violations was still checked, but printing it as
+    `ok` contradicted its own ERROR line. Each problem is printed once -- with
+    its row count and example rows, not a second time through the logger."""
+    _corrupt(db_path)
+    code, out, err = run(capsys, "validate", db_path)
+    assert code == 1
+    ok_lines = [line for line in out.splitlines() if line.startswith("ok      ")]
+    assert "ok      INV-1 (unique_ids)" in ok_lines
+    assert not [line for line in ok_lines if "edges_resolve" in line]
+    assert not [line for line in ok_lines if "no_orphan_attributes" in line]
+    checked = int(re.search(r"(\d+) invariants checked", err).group(1))
+    assert len(ok_lines) == checked - 2
+
+    assert re.search(r"^WARN    INV-6 \(edges_resolve\): .+ \[1 row\(s\)\]$", err, re.M)
+    assert re.search(r"^ERROR   INV-15 \(no_orphan_attributes\): .+ \[2 row\(s\)\]$", err, re.M)
+    assert re.search(r"^ {10}e\.g\. \('t1', 'e1', 'child'\)$", err, re.M)
+    assert err.count("edges_resolve") == 1
+    assert not [r for r in caplog.records if r.name == "gffbase.validate"]
+    assert not logging.getLogger("gffbase.validate").disabled
+
+
 def test_validate_strict_fails_on_warnings(db_path, capsys):
     """`--strict` is the CI form: any violation at all is a failure."""
     _corrupt(db_path)
@@ -363,6 +391,88 @@ def test_validate_strict_is_still_green_on_a_healthy_database(db_path, capsys):
     code, _out, err = run(capsys, "validate", db_path, "--strict")
     assert code == 0
     assert "0 error(s), 0 warning(s)" in err
+
+
+# ---------------------------------------------------------------------------
+# Read commands open read-only
+# ---------------------------------------------------------------------------
+
+READ_COMMANDS = {
+    "fetch": ["fetch", "{db}", "g1"],
+    "children": ["children", "{db}", "g1"],
+    "parents": ["parents", "{db}", "e1"],
+    "region": ["region", "{db}", "chr1:1-1000"],
+    "search": ["search", "{db}", "alpha"],
+    "stats": ["stats", "{db}"],
+    "validate": ["validate", "{db}"],
+}
+
+
+@pytest.fixture
+def v1_path(tmp_path) -> str:
+    """The real schema v1 database from tests/data/v1."""
+    path = tmp_path / "v1.duckdb"
+    with gzip.open(DATA / "v1" / "schema_v1.duckdb.gz", "rb") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return str(path)
+
+
+def _schema_version_on_disk(path: str) -> str:
+    """Read in a separate process, so nothing this process holds can answer."""
+    code = (
+        "import duckdb, sys; c = duckdb.connect(sys.argv[1], read_only=True); "
+        "print(c.execute(\"SELECT value FROM meta WHERE key = 'schema_version'\").fetchall()[0][0])"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code, path], capture_output=True, text=True, timeout=120
+    )
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+
+
+@pytest.mark.parametrize("command", sorted(READ_COMMANDS))
+def test_read_commands_leave_a_v1_file_at_v1(v1_path, capsys, command):
+    """Opened writable, a read command upgraded a v1 file in place -- `gffbase
+    stats` was a migration. Read commands now open read-only, in v1
+    compatibility mode, and say how to upgrade."""
+    assert _schema_version_on_disk(v1_path) == "1"
+    code, out, err = run(capsys, *[arg.format(db=v1_path) for arg in READ_COMMANDS[command]])
+    assert code == 0, err
+    assert out
+    assert f"`gffbase migrate {v1_path}` upgrades it in place" in err
+    assert _schema_version_on_disk(v1_path) == "1"
+
+
+@pytest.mark.parametrize("command", sorted(READ_COMMANDS))
+def test_read_commands_say_nothing_about_a_current_file(db_path, capsys, command):
+    code, _out, err = run(capsys, *[arg.format(db=db_path) for arg in READ_COMMANDS[command]])
+    assert code == 0, err
+    assert "gffbase migrate" not in err
+
+
+def test_read_commands_share_the_file_with_another_reader(db_path, capsys):
+    """Opened writable, a read command took DuckDB's exclusive lock, so it
+    failed whenever another process had the file open -- even only to read."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import duckdb, sys; c = duckdb.connect(sys.argv[1], read_only=True); "
+            "print('ready', flush=True); sys.stdin.read()",
+            db_path,
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "ready"
+        code, out, err = run(capsys, "stats", db_path)
+        assert code == 0, err
+        assert "features" in out
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=60)
 
 
 def test_migrate_is_a_noop_on_a_current_database(db_path, capsys):

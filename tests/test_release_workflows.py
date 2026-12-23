@@ -549,6 +549,82 @@ def test_reusable_qualification_names_every_independent_release_gate():
     assert "pytest -m corpus" in _commands(jobs["corpus"])
 
 
+def test_ci_pins_a_duckdb_1_and_a_duckdb_2_cell_beside_the_floating_matrix():
+    """The floating cells test whatever DuckDB pip resolves -- 1.x on Python
+    3.10, 2.x on 3.11 and later -- so which line a cell covers changes under it
+    when DuckDB releases: 2.0 turned `main` red with no commit to point at.
+    The pinned cells keep both lines covered on a modern Python."""
+    job = _workflow("ci.yml")["jobs"]["test"]
+    matrix = job["strategy"]["matrix"]
+    assert matrix["duckdb"] == ["floating"]
+    assert {
+        (i["os"], i["python-version"], i["spatial"], i["duckdb"]) for i in matrix["include"]
+    } == {
+        ("ubuntu-latest", "3.12", "rtree", "1.5"),
+        ("ubuntu-latest", "3.12", "btree", "1.5"),
+        ("ubuntu-latest", "3.13", "rtree", "2"),
+        ("ubuntu-latest", "3.13", "btree", "2"),
+    }
+    steps = {step.get("name", ""): step for step in job["steps"]}
+    pin = steps["Pin DuckDB ${{ matrix.duckdb }}"]
+    assert pin["if"] == "matrix.duckdb != 'floating'"
+    assert pin["run"] == 'pip install "duckdb==${DUCKDB_LINE}.*,!=2.0.0"'
+    shown = steps["Show the resolved DuckDB and PyArrow"]
+    assert "if" not in shown, "every cell prints what it resolved"
+    assert "startswith(line" in shown["run"]
+    # Two cells now share os, Python and spatial path; without the DuckDB line
+    # in its name the second coverage upload collides with the first.
+    assert "matrix.duckdb" in steps["Upload coverage report"]["with"]["name"]
+    smoke = steps["Smoke-test pip install . (PyPI build path)"]
+    assert "matrix.duckdb == 'floating'" in smoke["if"]
+
+
+@pytest.mark.parametrize(("filename", "job"), [("ci.yml", "lint"), ("qualification.yml", "lint")])
+def test_mypy_runs_against_both_duckdb_lines(filename: str, job: str):
+    """DuckDB 1.4's stubs have no `to_arrow_table()` on results and 2.x's no
+    `fetch_arrow_table()`: one run against whichever was newest passed code
+    the other line rejects."""
+    commands = _commands(_workflow(filename)["jobs"][job])
+    assert [line.strip() for line in commands.splitlines()].count("mypy") == 2
+    floor = commands.index("'duckdb==1.4.1'")
+    newest = commands.index("'duckdb>=2,!=2.0.0'")
+    assert floor < newest
+
+
+def _pip_installed_duckdb_specs(commands: str) -> list[str]:
+    """The specifier of every `duckdb` a `pip install` in `commands` names
+    ("" for a bare, unpinned `duckdb`)."""
+    import shlex
+
+    specs = []
+    for line in commands.replace("\\\n", " ").splitlines():
+        if "pip install" not in line:
+            continue
+        for token in shlex.split(line, comments=True):
+            match = re.fullmatch(r"duckdb([<>=!~].*)?", token)
+            if match:
+                specs.append(match.group(1) or "")
+    return specs
+
+
+def test_no_workflow_installs_a_duckdb_range_that_admits_2_0_0():
+    """`pyproject.toml` excludes DuckDB 2.0.0, which could miss rows holding
+    NULLs in files DuckDB 1.x wrote. A job that installs DuckDB by hand rather
+    than through the package metadata must not let it back in -- and an
+    unpinned `duckdb` lets in whatever is newest, 2.0.0 included."""
+    from packaging.specifiers import SpecifierSet
+
+    found = 0
+    for name in _WORKFLOW_FILES:
+        for job in _workflow(name)["jobs"].values():
+            for spec in _pip_installed_duckdb_specs(_commands(job)):
+                found += 1
+                spec = spec.replace("${DUCKDB_LINE}", "2")  # the pinned 2.x cell
+                assert "2.0.0" not in SpecifierSet(spec), f"{name}: duckdb{spec!r} admits 2.0.0"
+    assert found >= 6
+    assert _pip_installed_duckdb_specs("pip install 'mypy==2' duckdb pyarrow") == [""]
+
+
 def test_qualification_package_gate_inspects_and_clean_installs_exact_archives():
     workflow = _workflow("qualification.yml")
     commands = _commands(workflow["jobs"]["package"])

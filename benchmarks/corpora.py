@@ -61,9 +61,14 @@ CORPORA: tuple[dict[str, object], ...] = (
         "fmt": "gff3",
         "bytes": 78_190_483,
         "sha256": "4920f0eae7e2197c50b67a201e06d657387137b49dd60f474b4f1d5b29334051",
+        # The annotation-release archive, not `genomes/all/GCF/.../`: that path
+        # is NCBI's "current" copy and is replaced in place by every new
+        # annotation release (RS_2026_11 changed its bytes, so the pinned
+        # sha256 stopped matching). The archive path is immutable and serves
+        # exactly the RS_2025_08 bytes pinned here.
         "url": (
-            "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/"
-            "GCF_000001405.40_GRCh38.p14/"
+            "https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/"
+            "GCF_000001405.40-RS_2025_08/"
             "GCF_000001405.40_GRCh38.p14_genomic.gff.gz"
         ),
     },

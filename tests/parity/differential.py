@@ -94,6 +94,49 @@ def external_fixture(name: str) -> str:
     return str(path)
 
 
+def oracle_corpus(select=lambda name: True) -> tuple[str, list[str]]:
+    """The directory and file names an equivalence-oracle module runs over.
+
+    `GFFBASE_GFFUTILS_DATA` when it is set (a gffutils ``test/data`` checkout,
+    which adds the files too large to vendor), otherwise the vendored
+    ``tests/data/upstream/``. Regular files only: the vendored directory also
+    holds ``PROVENANCE.md``, ``attr_test_cases.py`` and, after a parity run,
+    ``__pycache__/``, none of which is an annotation. ``select`` is the calling
+    module's own filter on file names.
+
+    An empty set is an **error**, for the reason `fixture` gives. The three
+    0.3.0 oracle modules used to default to a path on one cluster, so on every
+    other machine -- CI included -- they parametrized over nothing and passed
+    without running a single comparison. `GFFBASE_ALLOW_MISSING_FIXTURES=1`
+    skips the calling module instead.
+    """
+    override = os.environ.get(EXTERNAL_DATA_ENV)
+    root = Path(override) if override else UPSTREAM_DATA
+    names = sorted(
+        p.name
+        for p in (root.iterdir() if root.is_dir() else ())
+        if p.is_file()
+        and not p.name.startswith(".")
+        and p.suffix not in (".md", ".py")
+        and select(p.name)
+    )
+    if not names:
+        where = f"{EXTERNAL_DATA_ENV}={override}" if override else str(root)
+        if os.environ.get(ALLOW_MISSING_ENV):
+            pytest.skip(
+                f"no oracle fixtures under {where} ({ALLOW_MISSING_ENV} set)",
+                allow_module_level=True,
+            )
+        raise FileNotFoundError(
+            f"no oracle fixtures under {where}.\n"
+            f"The vendored corpus lives in tests/data/upstream/ and is committed, so an empty "
+            f"set means an incomplete checkout -- or, with {EXTERNAL_DATA_ENV} set, a path that "
+            f"is not a gffutils test/data directory. Set {ALLOW_MISSING_ENV}=1 to skip these "
+            f"modules instead of failing."
+        )
+    return str(root), names
+
+
 # ---------------------------------------------------------------------------
 # Diff reporting
 # ---------------------------------------------------------------------------

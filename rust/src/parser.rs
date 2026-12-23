@@ -16,10 +16,11 @@
 // ---------------------------------------------------------------------------
 //! Streaming GFF3/GTF record parser.
 //!
-//! Reads from a file (mmap'd plain text or gzip'd) or from an in-memory byte
-//! slice and yields `Record`s lazily. Splits lines and tab fields with `memchr`
-//! for SIMD-accelerated scanning. Stops feature emission at the GFF3 `##FASTA`
-//! sentinel.
+//! Reads from a file (plain text, gzip or bgzip by content, or the one file in
+//! a tar archive) through a window of about 1 MiB, or from an in-memory byte
+//! slice, and yields `Record`s lazily. Splits lines and tab fields with
+//! `memchr` for SIMD-accelerated scanning. Stops feature emission at the GFF3
+//! `##FASTA` sentinel.
 
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read};

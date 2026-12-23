@@ -180,7 +180,7 @@ Each is downloaded from its publisher, never re-hosted:
    * - GENCODE v49
      - `ftp.ebi.ac.uk <https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/>`__ — GENCODE, EMBL-EBI
    * - RefSeq GRCh38.p14
-     - `ftp.ncbi.nlm.nih.gov <https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/>`__ — NCBI
+     - `ftp.ncbi.nlm.nih.gov <https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/GCF_000001405.40-RS_2025_08/>`__ — NCBI, annotation release RS_2025_08
    * - MANE v1.5
      - `ftp.ncbi.nlm.nih.gov <https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/release_1.5/>`__ — NCBI / EMBL-EBI
    * - CHESS 3.1.3

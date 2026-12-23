@@ -101,7 +101,7 @@ maturin develop --release
 ### 3.4 Verify your install
 
 ```bash
-python -c "import gffbase; print(gffbase.__version__)"      # 0.3.0
+python -c "import gffbase; print(gffbase.__version__)"      # 0.3.1
 python -c "from gffbase import native_available; print(native_available())"   # True
 ```
 
@@ -204,6 +204,25 @@ ruff format python/gffbase tests benchmarks tools
 ```
 
 CI requires both to pass.
+
+The Rust crate has its own checks; CI runs them on Rust 1.83, the minimum
+supported version:
+
+```bash
+cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path rust/Cargo.toml
+```
+
+On macOS, `cargo test` can abort before running anything with
+`dyld[…]: Library not loaded: @rpath/libpython3.X.dylib`. The test binary
+links the Python interpreter's library, and a conda or Anaconda Python keeps it
+outside the loader's search path. Point the loader at it:
+
+```bash
+DYLD_LIBRARY_PATH="$(python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')" \
+  cargo test --manifest-path rust/Cargo.toml
+```
 
 ### 4.6 Documentation
 

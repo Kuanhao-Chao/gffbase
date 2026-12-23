@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import pytest
 from gffbase import create_db
+from gffbase._dbutil import scalar
 
 # g_gap's two segments are 100..200 and 800..900, so its envelope is 100..900.
 # A query over 400..500 falls in the GAP: the envelope overlaps, no segment
@@ -77,9 +78,9 @@ def _make_multipart(db, fid: str, spans) -> None:
         "INSERT OR REPLACE INTO meta(key, value) SELECT 'n_multipart', "
         "CAST(COUNT(*) AS VARCHAR) FROM features WHERE n_segments > 1"
     )
-    db._n_multipart = int(
-        con.execute("SELECT COUNT(*) FROM features WHERE n_segments > 1").fetchone()[0]
-    )
+    # Read to the end (`scalar`), not `fetchone()`: DuckDB 2 refuses the next
+    # `register()` on this connection while a result is left open.
+    db._n_multipart = int(scalar(con, "SELECT COUNT(*) FROM features WHERE n_segments > 1"))
 
 
 @pytest.fixture
@@ -229,4 +230,7 @@ def test_the_rtree_index_survives_the_added_conjunct(gapped):
     plan = "\n".join(
         str(x) for row in gapped.conn.execute("EXPLAIN " + sql, params).fetchall() for x in row
     )
-    assert "RTREE_INDEX_SCAN" in plan, f"R-tree scan lost from plan:\n{plan}"
+    # DuckDB 1.x names the operator RTREE_INDEX_SCAN, 2.x "Rtree Index Scan".
+    assert "RTREE_INDEX_SCAN" in plan.upper().replace(" ", "_"), (
+        f"R-tree scan lost from plan:\n{plan}"
+    )

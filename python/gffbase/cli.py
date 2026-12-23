@@ -44,6 +44,7 @@ CLI framework. gffbase adds no dependency for this.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections.abc import Callable
 
@@ -57,17 +58,29 @@ _DB_HELP = (
 
 
 def _open(path: str):
-    """Open a database, or build one in memory from an annotation file.
+    """Open a database read-only, or build one in memory from an annotation file.
 
     Unlike the upstream helper, this always returns a `FeatureDB`; there is no
     branch that hands back a path string.
+
+    Every command that calls this only reads. Opened writable, `gffbase stats`
+    took DuckDB's exclusive lock -- no other process could open the file while
+    it ran -- and upgraded a v1 file in place as a side effect. A v1 file now
+    opens in its compatibility mode, with a note saying how to upgrade it.
     """
     from gffbase.create_db import create_db
     from gffbase.helpers import is_gff_db
     from gffbase.interface import FeatureDB
 
     if is_gff_db(path):
-        return FeatureDB(path)
+        db = FeatureDB(path, read_only=True)
+        if db._v1_shim:
+            print(
+                f"note: {path} uses database schema v1, so it was opened read-only in "
+                f"compatibility mode. `gffbase migrate {path}` upgrades it in place.",
+                file=sys.stderr,
+            )
+        return db
     return create_db(path, ":memory:", merge_strategy="merge", verbose=False)
 
 
@@ -255,23 +268,35 @@ def cmd_validate(args) -> int:
     from gffbase.validate import validate_db
 
     db = _open(args.db)
-    report = validate_db(db, level=args.level)
+    # Every violation is printed in full below. The validator also logs each
+    # one, and with no logging configured that copy reached stderr a second
+    # time through logging's last-resort handler.
+    validate_log = logging.getLogger("gffbase.validate")
+    was_disabled = validate_log.disabled
+    validate_log.disabled = True
+    try:
+        report = validate_db(db, level=args.level)
+    finally:
+        validate_log.disabled = was_disabled
+
+    # A check that found violations was still *checked*, so it is in
+    # `report.checked` too; printing it as `ok` contradicted its own ERROR or
+    # WARN line. `ok` means the invariant held.
+    violated = {f"{v.invariant} ({v.name})" for v in report.violations}
     for name in report.checked:
-        print(f"ok      {name}")
+        if name not in violated:
+            print(f"ok      {name}")
     for name in report.skipped:
         print(f"skipped {name}")
 
     # Errors and warnings are reported separately because they mean different
     # things: an error is a broken invariant, a warning is something the data
-    # does that is legal but suspect. Only errors fail by default.
-    for violation in report.errors:
-        print(
-            f"ERROR   {violation.invariant} ({violation.name}): {violation.detail}", file=sys.stderr
-        )
-    for violation in report.warnings:
-        print(
-            f"WARN    {violation.invariant} ({violation.name}): {violation.detail}", file=sys.stderr
-        )
+    # does that is legal but suspect. Only errors fail by default. Each line
+    # carries the row count and example rows; continuation lines are indented
+    # under the message.
+    for label, violations in (("ERROR   ", report.errors), ("WARN    ", report.warnings)):
+        for violation in violations:
+            print(label + str(violation).replace("\n", "\n" + " " * len(label)), file=sys.stderr)
 
     summary = (
         f"{len(report.checked)} invariants checked, "

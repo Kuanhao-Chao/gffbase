@@ -3,7 +3,7 @@
 Architecture
 ============
 
-This page is the maintainer map for GFFBase 0.2. It describes which layer owns
+This page is the maintainer map for GFFBase 0.3. It describes which layer owns
 each invariant and where a change must be tested. The public API is Python, the
 parser has native and fallback implementations, and DuckDB is the durable
 source of truth after ingest.
@@ -35,10 +35,10 @@ End-to-end data flow
    FeatureDB ── scalar iterators, batched Arrow/data-frame APIs,
                 mutation, validation, migration, and export
 
-The native parser currently reads the complete plain or gzip stream before it
-returns records. Arrow batching bounds the Python-to-DuckDB handoff, but it does
-not make native input decoding streaming. Peak input memory therefore remains a
-known limitation and is measured independently from database memory.
+Input is decoded as a stream: neither parser holds the whole file, plain or
+gzip, before it returns records (see :ref:`architecture--parsing`), and Arrow
+batching bounds the Python-to-DuckDB handoff, so input decoding no longer sets
+peak ingest memory.
 
 .. _architecture--layer-responsibilities:
 
