@@ -119,12 +119,18 @@ numbers.
 
 After the maintainer approves:
 
-- Fast-forward ``main`` to the release commit, then push the tag ``v0.3.1``. The tag starts
-  ``release.yml``, which publishes to PyPI and leaves a draft GitHub release.
+- Merge the release pull request into ``main`` with a merge commit, or fast-forward ``main``. Don't squash
+  or rebase it: the rehearsal and the benchmark results name the release commit.
+- Push the tag ``v0.3.1`` on ``main``. It starts ``release.yml``, which repeats the checks, builds and
+  installs the files, and then waits.
+- Approve the ``pypi`` deployment on the page of that run. Nothing reaches PyPI before the maintainer does
+  this. The run then publishes and leaves a draft GitHub release.
 - Install the release from PyPI into empty environments, on the oldest and the newest Python, and run a
   batched query. Check that the documentation site shows the new version.
 - Publish the GitHub release notes.
 - Build the two databases for ``tests/data/releases/`` with the published wheel (its ``PROVENANCE.md`` has
   the commands), so that later versions are tested against them.
 
-If an upload fails, never rebuild its files from another commit. Fix the source and release a new version.
+A job that lost its machine or a download can be rerun on the same tag. GitHub refuses to move or delete a
+``v*`` tag, so any other failure needs a fix and the next version number. The same goes for a failed upload:
+never rebuild its files from another commit.
