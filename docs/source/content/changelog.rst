@@ -8,12 +8,17 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
-.. _changelog--unreleased:
+.. _changelog--040:
 
-`Unreleased <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...HEAD>`__
-------------------------------------------------------------------------------
+`0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24
+----------------------------------------------------------------------------------------
 
-.. _changelog--unreleased-added:
+Fixes for writes, strict mode and databases gffbase didn't build, faster large
+batches, and support for Python 3.15. A write that fails or is rolled back now
+leaves the database and the open handle as they were. Python 3.10 is no longer
+supported. Databases need no migration.
+
+.. _changelog--040-added:
 
 Added
 ~~~~~
@@ -28,7 +33,7 @@ Added
   ``ValidationReport.to_dict()`` and ``to_json()`` return the same document
   from Python. See :ref:`cli--validate-json` for its fields.
 
-.. _changelog--unreleased-changed:
+.. _changelog--040-changed:
 
 Changed
 ~~~~~~~
@@ -45,7 +50,7 @@ Changed
   versions page shows how to copy an existing file in DuckDB 2's format into a
   portable one.
 
-.. _changelog--unreleased-performance:
+.. _changelog--040-performance:
 
 Performance
 ~~~~~~~~~~~
@@ -72,7 +77,7 @@ Performance
   found with a query that fits in ingest's 512 MB starting budget, so the
   budget is no longer raised and the step no longer redone after running out.
 
-.. _changelog--unreleased-removed:
+.. _changelog--040-removed:
 
 Removed
 ~~~~~~~
@@ -81,7 +86,7 @@ Removed
   life on 2026-10-01, and DuckDB 2 and PyArrow 26 already need 3.11. On 3.10,
   pip keeps installing 0.3.x. The wheels are now tagged ``cp311-abi3``.
 
-.. _changelog--unreleased-fixed:
+.. _changelog--040-fixed:
 
 Fixed
 ~~~~~
@@ -246,7 +251,7 @@ Fixed
   described it. Without the R-tree, ``region()`` filters a scan of
   ``features``; the label now reads ``index none``, and the docs say the same.
 
-.. _changelog--unreleased-testing-and-ci:
+.. _changelog--040-testing-and-ci:
 
 Testing and CI
 ~~~~~~~~~~~~~~
@@ -270,7 +275,7 @@ Testing and CI
 - **The spatial benchmark samples the same regions on every run.** It drew them, with a fixed seed, from a
   list whose order DuckDB does not fix, so two runs of the same file timed different queries.
 
-.. _changelog--unreleased-documentation:
+.. _changelog--040-documentation:
 
 Documentation
 ~~~~~~~~~~~~~
@@ -288,7 +293,7 @@ Documentation
 
 .. _changelog--031:
 
-`0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-21
+`0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-24
 ----------------------------------------------------------------------------------------
 
 DuckDB 2 support. On Python 3.11 and later, ``pip install gffbase`` resolves

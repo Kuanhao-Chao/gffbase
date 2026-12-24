@@ -5,7 +5,12 @@ All notable changes to GFFBase are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] — 2026-12-24
+
+Fixes for writes, strict mode and databases gffbase didn't build, faster large
+batches, and support for Python 3.15. A write that fails or is rolled back now
+leaves the database and the open handle as they were. Python 3.10 is no longer
+supported. Databases need no migration.
 
 ### Added
 
@@ -258,7 +263,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - **Performance** explains why a loop that runs one statement per call is slower under DuckDB 2: each
   statement costs about twice as much to plan as under DuckDB 1.5. It also says what to do instead.
 
-## [0.3.1] — 2026-12-21
+## [0.3.1] — 2026-12-24
 
 DuckDB 2 support. On Python 3.11 and later, `pip install gffbase` resolves
 DuckDB 2, under which batched Arrow and polars output, `merge_all`,
@@ -2061,7 +2066,8 @@ the security advisory.
 
 Initial public release.
 
-[Unreleased]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Kuanhao-Chao/gffbase/compare/v0.2.0...v0.2.1

@@ -23,7 +23,7 @@ pip install -e ".[dev,test,all]"       # builds the Rust parser too
 Check that the parser is there:
 
 ```bash
-python -c "import gffbase; print(gffbase.__version__)"      # 0.3.1
+python -c "import gffbase; print(gffbase.__version__)"      # 0.4.0
 python -c "import gffbase; print(gffbase.native_available())"   # True
 ```
 

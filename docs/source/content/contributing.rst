@@ -30,7 +30,7 @@ Check that the parser is there:
 
 .. code-block:: bash
 
-   python -c "import gffbase; print(gffbase.__version__)"      # 0.3.1
+   python -c "import gffbase; print(gffbase.__version__)"      # 0.4.0
    python -c "import gffbase; print(gffbase.native_available())"   # True
 
 After a change under ``rust/``, build it again:

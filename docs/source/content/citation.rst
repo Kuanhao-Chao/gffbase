@@ -6,7 +6,7 @@ Citation
 If you use gffbase in your research, please cite it:
 
    Chao, K.-H. (2026). *GFFBase: Rust-accelerated GFF3/GTF parser with a
-   DuckDB-backed storage engine and zero-copy PyArrow interface* (Version 0.3.1)
+   DuckDB-backed storage engine and zero-copy PyArrow interface* (Version 0.4.0)
    [Computer software]. https://github.com/Kuanhao-Chao/gffbase
 
 .. _citation--bibtex:
@@ -21,7 +21,7 @@ BibTeX
      title   = {{GFFBase}: Rust-accelerated GFF3/GTF parser with a
                 DuckDB-backed storage engine and zero-copy PyArrow interface},
      year    = 2026,
-     version = {0.3.1},
+     version = {0.4.0},
      url     = {https://github.com/Kuanhao-Chao/gffbase},
    }
 

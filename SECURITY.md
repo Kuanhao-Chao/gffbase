@@ -4,15 +4,16 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.3.1   | ✅ Current release |
+| 0.4.0   | ✅ Current release |
+| 0.3.1   | ✅ Supported |
 | 0.3.0   | ✅ Supported; parts fail under DuckDB 2, fixed in 0.3.1 |
 | 0.2.1   | ✅ Supported |
 | 0.2.0   | ⚠️ Silently loses data in cases fixed in 0.2.1; upgrade |
-| 0.1.0   | ⚠️ Affected by two SQL injection vulnerabilities; upgrade to 0.3.1 |
+| 0.1.0   | ⚠️ Affected by two SQL injection vulnerabilities; upgrade to 0.4.0 |
 | < 0.1   | ❌ |
 
 0.1.0 carries two SQL injection vulnerabilities, fixed in 0.2.0 and not
-backported ([GHSA-5f5g-g3v5-prrg](https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg)). Upgrade to 0.3.1, or if you cannot
+backported ([GHSA-5f5g-g3v5-prrg](https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg)). Upgrade to 0.4.0, or if you cannot
 yet, apply the mitigations in `docs/source/content/advisory_sql_injection.rst`.
 0.1.1 was prepared but never published.
 

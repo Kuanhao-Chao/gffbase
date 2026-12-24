@@ -1,6 +1,6 @@
 .. _release_checklist--020rc1-release-checklist:
 
-Release checklist (current: 0.3.1)
+Release checklist (current: 0.4.0)
 ==================================
 
 Everything up to step 4 can be done without asking. Moving ``main``, pushing a tag and publishing an
@@ -17,7 +17,7 @@ advisory each need the maintainer's explicit approval.
 
 - Record each artifact's SHA-256 and inspect its file list.
 - Install the wheel into a clean environment and verify the Python package and
-  native extension report exactly ``0.3.1`` and resolve inside that environment.
+  native extension report exactly ``0.4.0`` and resolve inside that environment.
 
 - Run the installed-wheel parser sentinels, CLI entry point, and small database
   round trip without repository ``PYTHONPATH`` injection.
@@ -95,7 +95,7 @@ numbers.
 4. Prepare the release metadata
 -------------------------------
 
-- Give the changelog heading (``## [0.3.1]``) the actual approved release date
+- Give the changelog heading (``## [0.4.0]``) the actual approved release date
   -- the tag date -- and the same ``date-released`` in ``CITATION.cff``.
   ``tools/release_policy.py`` refuses a stable version whose two dates differ.
 
@@ -121,7 +121,7 @@ After the maintainer approves:
 
 - Merge the release pull request into ``main`` with a merge commit, or fast-forward ``main``. Don't squash
   or rebase it: the rehearsal and the benchmark results name the release commit.
-- Push the tag ``v0.3.1`` on ``main``. It starts ``release.yml``, which repeats the checks, builds and
+- Push the tag ``v0.4.0`` on ``main``. It starts ``release.yml``, which repeats the checks, builds and
   installs the files, and then waits.
 - Approve the ``pypi`` deployment on the page of that run. Nothing reaches PyPI before the maintainer does
   this. The run then publishes and leaves a draft GitHub release.

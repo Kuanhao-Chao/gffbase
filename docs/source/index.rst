@@ -179,11 +179,11 @@ Install
 
 .. note::
 
-   This site documents gffbase 0.3.1, released 2026-12-21, for DuckDB 2: on
-   Python 3.11 and later ``pip install gffbase`` resolves DuckDB 2, and parts
-   of 0.3.0 fail under it (see the :doc:`changelog <content/changelog>`).
-   0.3.0 made ingest 2.4 to 2.9x faster, in under a third of the memory on
-   whole-genome files. Upgrading from 0.2.0 fixes defects
+   This site documents gffbase 0.4.0, released 2026-12-24. A write that fails or
+   is rolled back now leaves the database as it was, and a database built under
+   DuckDB 2 also opens under DuckDB 1.x (see the
+   :doc:`changelog <content/changelog>`). Coming from 0.3.0, upgrade: pip
+   installs DuckDB 2, and parts of 0.3.0 fail under it. Upgrading from 0.2.0 fixes defects
    that silently lost data; upgrading from 0.1.0 also fixes two SQL injection
    vulnerabilities; see the
    :doc:`security advisory <content/advisory_sql_injection>`.
