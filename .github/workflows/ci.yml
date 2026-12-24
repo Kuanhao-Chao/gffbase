@@ -345,6 +345,11 @@ jobs:
       - name: Database-signature contract
         run: pytest -q tests/test_database_signature.py
 
+      # Marked, so the default suite leaves them out. Without this step only a
+      # release runs them.
+      - name: Documentation examples that need pandas
+        run: pytest -q tests/test_docs_snippets.py -m pandas_docs
+
   # ------------------------------------------------------------------------
   # Sdist build smoke test — confirms `python -m build --sdist` produces a
   # tarball that contains the Rust crate (so PyPI users can rebuild).

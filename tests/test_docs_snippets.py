@@ -62,6 +62,8 @@ Directives:
     Exclude the block from the minimum-dependency documentation run and execute
     it in the dedicated ``pandas_docs`` gate, where ``gffbase[pandas]`` is an
     explicit dependency. A missing pandas install is a failure in that gate.
+    The examples above it on the page run first, in a namespace and a directory
+    of its own.
 
 ``rtree``
     What the block prints depends on there being an R-tree. It is skipped where
@@ -95,6 +97,8 @@ so they cannot use what the page's other blocks define.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import shlex
@@ -425,10 +429,16 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
         if namespace is None:
             namespace = _namespace()
             states[snippet.path] = namespace
+    try:
+        _execute(snippet, namespace)
+    finally:
+        if snippet.verb == "isolated":
+            _close_quietly(namespace)
 
-    import contextlib
-    import io
 
+def _execute(snippet: Snippet, namespace: dict) -> None:
+    """Run a Python example in `namespace` and compare what it prints with the
+    console output the page shows under it, if any."""
     captured = io.StringIO()
     try:
         with contextlib.redirect_stdout(captured):
@@ -450,9 +460,6 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
             f"documentation snippet at {snippet.id} raised "
             f"{type(exc).__name__}: {exc}\n\n{snippet.code}"
         ) from exc
-    finally:
-        if snippet.verb == "isolated":
-            _close_quietly(namespace)
 
     if snippet.expected_output is not None:
         actual, expected = _as_shown(captured.getvalue()), _as_shown(snippet.expected_output)
@@ -533,9 +540,14 @@ def _run_shell(snippet: Snippet, cwd: Path) -> None:
     )
     # Unbuffered, so stdout and stderr interleave as they would on a terminal.
     # The system's own PATH: no `pip` or `conda` the tester has set up is on it.
+    # A relative PYTHONPATH names nothing from the page's directory.
+    pythonpath = os.environ.get("PYTHONPATH", "")
     env = {
         **os.environ,
         "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": os.pathsep.join(
+            map(os.path.abspath, filter(None, pythonpath.split(os.pathsep)))
+        ),
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
@@ -640,11 +652,36 @@ def test_corpus_documentation_example_runs(snippet, tmp_path, tmp_path_factory, 
         _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
 
 
+def _python_examples_above(snippet: Snippet) -> list[Snippet]:
+    """What a reader has run by the time they reach `snippet`."""
+    return [
+        s
+        for s in ALL_SNIPPETS
+        if s.path == snippet.path
+        and s.line < snippet.line
+        and s.lang == "python"
+        and s.verb in {"run", "rtree", "pandas"}
+    ]
+
+
 @pytest.mark.pandas_docs
 @pytest.mark.parametrize("snippet", PANDAS_SNIPPETS, ids=lambda s: s.id)
-def test_pandas_documentation_snippet_runs(snippet, tmp_path, tmp_path_factory, monkeypatch):
-    """Pandas-specific examples run only in the environment that promises pandas."""
-    _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+def test_pandas_documentation_snippet_runs(snippet, tmp_path, monkeypatch):
+    """Pandas-specific examples run only in the environment that promises pandas.
+
+    The examples above one on its page run first, since this tier leaves them out.
+    """
+    monkeypatch.chdir(tmp_path)
+    namespace = _namespace()
+    try:
+        for earlier in _python_examples_above(snippet):
+            with contextlib.suppress(pytest.skip.Exception):
+                if earlier.verb == "rtree":
+                    _require_rtree(earlier)
+                _execute(earlier, namespace)
+        _execute(snippet, namespace)
+    finally:
+        _close_quietly(namespace)
 
 
 def test_every_skip_states_a_reason():
@@ -793,6 +830,28 @@ def test_a_result_format_whose_package_is_missing_is_skipped(
     snippet = _synthetic_snippet(f"raise ImportError({message!r})\n")
     with pytest.raises(ImportError if installed else pytest.skip.Exception):
         _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+
+
+def test_a_shell_example_finds_what_a_relative_pythonpath_names(tmp_path, monkeypatch):
+    """The pure-Python release job runs with `PYTHONPATH=python`. An example runs
+    in a directory of its own, where that names nothing."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "only_here.py").write_text("print('found')\n", encoding="utf-8")
+    (tmp_path / "page").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", "lib")
+    snippet = _synthetic_snippet("python -c 'import only_here'\n")
+    snippet.expected_output = "found\n"
+    _run_shell(snippet, tmp_path / "page")
+
+
+def test_a_pandas_example_can_use_what_the_page_defined_above_it():
+    """The pandas tier runs these alone, and two of them failed because `db` was
+    made in an example the tier leaves out."""
+    for snippet in PANDAS_SNIPPETS:
+        above = _python_examples_above(snippet)
+        assert all(s.path == snippet.path and s.line < snippet.line for s in above)
+        assert any("db = " in s.code or "as db" in s.code for s in above), snippet.id
 
 
 #: How many snippets are currently exempt. A RATCHET, not a target: lower it
