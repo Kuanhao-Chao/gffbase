@@ -721,6 +721,89 @@ def _installed_candidate_identity(*, native_sha256):
     }
 
 
+@pytest.fixture
+def corpus_server(tmp_path, monkeypatch):
+    """`fetch()` against a local server. `replies` says what each request gets."""
+    import gzip
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from benchmarks import download_corpora
+
+    body = gzip.compress(b"##gff-version 3\n" * 5000, mtime=0)
+    replies: list[object] = []
+    served: list[object] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            reply = replies.pop(0) if replies else body
+            served.append(reply)
+            if isinstance(reply, int):
+                self.send_error(reply)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    target = tmp_path / "data" / "small.gff3.gz"
+    record = {
+        "filename": "small.gff3.gz",
+        "bytes": len(body),
+        "sha256": hashlib.sha256(body).hexdigest(),
+    }
+    monkeypatch.setitem(download_corpora.BY_FILENAME, "small.gff3.gz", record)
+    monkeypatch.setattr(download_corpora, "corpus_path", lambda corpus: target)
+    monkeypatch.setattr(download_corpora, "_RETRY_SECONDS", 0)
+
+    def fetch():
+        return download_corpora.fetch(
+            "small.gff3.gz", f"http://127.0.0.1:{server.server_port}/small.gff3.gz"
+        )
+
+    yield SimpleNamespace(fetch=fetch, body=body, replies=replies, served=served, target=target)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("first", ["cut short", 503])
+def test_a_download_that_breaks_off_is_tried_again(corpus_server, first):
+    """The 0.3.1 release run stopped because one file arrived at 94% of its size."""
+    corpus_server.replies.append(corpus_server.body[:-100] if first == "cut short" else first)
+    assert corpus_server.fetch().read_bytes() == corpus_server.body
+    assert len(corpus_server.served) == 2
+    assert not list(corpus_server.target.parent.glob("*.part"))
+
+
+def test_a_download_that_keeps_breaking_off_fails(corpus_server):
+    from benchmarks import download_corpora
+
+    corpus_server.replies.extend([corpus_server.body[:-100]] * 10)
+    with pytest.raises(ValueError, match="expected .* bytes, found"):
+        corpus_server.fetch()
+    assert len(corpus_server.served) == download_corpora._ATTEMPTS
+    assert not corpus_server.target.exists()
+
+
+@pytest.mark.parametrize("answer", ["another file", 404])
+def test_a_wrong_answer_is_not_asked_for_again(corpus_server, answer):
+    """A missing file, or one with other contents, is the same on every request."""
+    import urllib.error
+
+    wrong = bytes(len(corpus_server.body))
+    corpus_server.replies.append(wrong if answer == "another file" else answer)
+    error = ValueError if answer == "another file" else urllib.error.HTTPError
+    with pytest.raises(error):
+        corpus_server.fetch()
+    assert len(corpus_server.served) == 1
+    assert not corpus_server.target.exists()
+
+
 def test_a_run_names_the_build_it_measures(tmp_path, monkeypatch):
     """`_CANDIDATE_VERSION` names the build whose numbers are published.
 
