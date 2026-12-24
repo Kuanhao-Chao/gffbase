@@ -55,6 +55,9 @@ engines' correctness signatures match.
   output directory is inside the repository, and on network storage the ingest
   numbers measure the network.
 
+- Pass ``--candidate-version`` with the version under test. The published tables stay tied to the version
+  named in ``benchmarks/common.py``. Change that, and regenerate the tables, when the new results arrive.
+
 - Verify input hashes, environment provenance, result schema, correctness
   signatures, and full-validation reports. A censored comparator is a result:
   it records its cap, reports no wall time, and publishes no ratio.

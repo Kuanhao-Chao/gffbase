@@ -90,7 +90,8 @@ LEGACY_DB = OUT / "gencode-gff3_legacy.sqlite"
 SCHEMA_VERSION = "3"
 #: The build whose measurements are published, not the package version: the
 #: evidence gate pins every published row to it, and the Linux run measured
-#: 0.3.0. Bump it only together with a new measured run.
+#: 0.3.0. Bump it only together with a new measured run; a run of another build
+#: names it with `measure_candidate`.
 _CANDIDATE_VERSION = "0.3.0"
 _COMPARATOR_VERSION = "0.14"
 _MAX_CANDIDATE_WHEEL_BYTES = 256 << 20
@@ -771,6 +772,18 @@ def _candidate_wheel_artifact(install: dict) -> dict:
         "wheel_tags": wheel_tags,
         "native": {"member": native_member, "sha256": native_sha256},
     }
+
+
+def measure_candidate(version: str) -> None:
+    """Expect the build `version` in this process, whatever build is published.
+
+    For the run that measures a new release. The published tables stay tied to
+    `_CANDIDATE_VERSION` as committed until that run's results replace them.
+    """
+    global _CANDIDATE_VERSION
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
+        raise ValueError(f"a candidate version is MAJOR.MINOR.PATCH, not {version!r}")
+    _CANDIDATE_VERSION = version
 
 
 def environment(*, benchmark_controls: dict[str, str] | None = None) -> dict:

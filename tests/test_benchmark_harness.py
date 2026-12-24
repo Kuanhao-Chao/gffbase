@@ -721,6 +721,89 @@ def _installed_candidate_identity(*, native_sha256):
     }
 
 
+def test_a_run_names_the_build_it_measures(tmp_path, monkeypatch):
+    """`_CANDIDATE_VERSION` names the build whose numbers are published.
+
+    A new build is measured before its numbers replace the old ones, so the run
+    says which build it expects, and nothing else changes: the published file
+    is still checked against the pin in the repository.
+    """
+    from benchmarks import common
+
+    published = common._CANDIDATE_VERSION
+    monkeypatch.setattr(common, "_CANDIDATE_VERSION", published)  # put it back afterwards
+    wheel = tmp_path / "gffbase-9.8.7-cp311-abi3-manylinux_2_28_x86_64.whl"
+    wheel_sha256 = _write_test_candidate_wheel(
+        wheel, metadata_version="9.8.7", dist_info="gffbase-9.8.7.dist-info"
+    )
+    identity = _installed_candidate_identity(
+        native_sha256=hashlib.sha256(b"candidate-native").hexdigest()
+    )
+    identity.update(distribution_version="9.8.7", python_version="9.8.7", native_version="9.8.7")
+    monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
+    monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
+    monkeypatch.setattr(common, "_installed_gffbase", lambda: identity)
+
+    with pytest.raises(ValueError, match="filename is invalid"):
+        common.environment(benchmark_controls=common.benchmark_env(4))
+
+    common.measure_candidate("9.8.7")
+    artifact = common.environment(benchmark_controls=common.benchmark_env(4))["artifact"]
+    assert artifact["metadata"]["version"] == "9.8.7"
+
+
+@pytest.mark.parametrize("version", ["", "0.4", "v0.4.0", "0.4.0rc1", "0.4.0 ", "../0.4.0"])
+def test_a_run_measures_a_release_version(version):
+    from benchmarks import common
+
+    before = common._CANDIDATE_VERSION
+    with pytest.raises(ValueError, match="MAJOR.MINOR.PATCH"):
+        common.measure_candidate(version)
+    assert common._CANDIDATE_VERSION == before
+
+
+@pytest.mark.parametrize("problem", ["missing corpora", "evidence"])
+def test_a_refusal_to_publish_is_printed_when_the_output_is_outside_the_repository(
+    tmp_path, monkeypatch, capsys, problem
+):
+    """The refusal named the file relative to the repository.
+
+    With `GFFBASE_BENCH_OUT` on another disk that raised `ValueError`, hours
+    into a run, in place of the reason.
+    """
+    mega = _mega_module()
+    out = tmp_path / "06_mega.json"
+    kept = {} if problem == "evidence" else {"left-over": {"name": "Left over"}}
+    out.write_text(json.dumps({"corpora": kept}))
+    monkeypatch.setattr(mega, "OUT", tmp_path)
+    monkeypatch.setattr(mega, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(mega, "CORPORA", [])
+    monkeypatch.setattr(mega, "merge_results", lambda *args, **kwargs: out)
+    monkeypatch.setattr(sys, "argv", ["06_mega.py", "--publish"])
+
+    mega.main()
+
+    printed = capsys.readouterr().out
+    assert "NOT publishing" in printed
+    assert str(out) in printed
+    assert not (tmp_path / "results").exists()
+
+
+def test_the_benchmark_takes_the_version_it_measures(tmp_path, monkeypatch):
+    from benchmarks import common
+
+    mega = _mega_module()
+    monkeypatch.setattr(common, "_CANDIDATE_VERSION", common._CANDIDATE_VERSION)
+    monkeypatch.setattr(mega, "OUT", tmp_path)
+    monkeypatch.setattr(mega, "CORPORA", [])
+    monkeypatch.setattr(mega, "merge_results", lambda *args, **kwargs: tmp_path / "06_mega.json")
+    monkeypatch.setattr(sys, "argv", ["06_mega.py", "--candidate-version", "9.8.7"])
+
+    mega.main()
+
+    assert common._CANDIDATE_VERSION == "9.8.7"
+
+
 def test_candidate_wheel_archive_limits_are_explicit_and_sane():
     from benchmarks import common
 

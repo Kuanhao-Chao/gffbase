@@ -60,6 +60,7 @@ from benchmarks.common import (
     configure_duckdb_connection,
     database_signature,
     du,
+    measure_candidate,
     merge_results,
     pretty_bytes,
     pretty_seconds,
@@ -752,8 +753,18 @@ def main() -> None:
         help="keep every database. Needs ~38 GiB free; the sweep will not fit "
         "on a normal laptop disk.",
     )
+    ap.add_argument(
+        "--candidate-version",
+        help="the gffbase version under test, when it is not the one the published tables "
+        "describe. The installed package and the wheel must both be this version.",
+    )
     args = ap.parse_args()
 
+    if args.candidate_version is not None:
+        try:
+            measure_candidate(args.candidate_version)
+        except ValueError as exc:
+            ap.error(f"--candidate-version: {exc}")
     if args.threads < 1:
         ap.error("--threads must be >= 1")
     if args.repeats < 1:
@@ -777,7 +788,7 @@ def main() -> None:
             if before != sp:
                 print(f"  {key}: {before} -> {sp}", flush=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
-        print(f"rederived {path.relative_to(ROOT)} (no measured value changed)", flush=True)
+        print(f"rederived {path} (no measured value changed)", flush=True)
         return
 
     selected = set(args.only) if args.only else {c["key"] for c in CORPORA}
@@ -849,7 +860,7 @@ def main() -> None:
                 "\nNOT publishing: the merged file would mix runs.\n  "
                 + "\n  ".join(stale)
                 + "\n\nRe-run the missing corpora, then publish. The measured rows are "
-                f"safe in {Path(out_path).relative_to(ROOT)}.",
+                f"safe in {out_path}.",
                 flush=True,
             )
             return
@@ -860,7 +871,7 @@ def main() -> None:
                 "\nNOT publishing: invalid benchmark evidence.\n  "
                 + evidence_error
                 + "\n\nRe-run the affected corpus; the measured rows are safe in "
-                + f"{Path(out_path).relative_to(ROOT)}.",
+                + f"{out_path}.",
                 flush=True,
             )
             return
@@ -872,7 +883,7 @@ def main() -> None:
         published = RESULTS / f"06_mega.{_platform_key()}.json"
         published.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(out_path, published)
-        print(f"Published → {published.relative_to(ROOT)}", flush=True)
+        print(f"Published → {published}", flush=True)
         print(
             "  Regenerate the tables with: python tools/gen_benchmark_tables.py --write",
             flush=True,
