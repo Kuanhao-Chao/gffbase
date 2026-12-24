@@ -11,8 +11,10 @@ users have. `../v1/` has one from before schema v2.
 | `0.2.1-strict.duckdb.gz` | gffbase 0.2.1 | `mode="strict"`, with an R-tree |
 | `0.3.0-compat.duckdb.gz` | gffbase 0.3.0 | `merge_strategy="create_unique"`, no R-tree |
 | `0.3.0-strict.duckdb.gz` | gffbase 0.3.0 | `mode="strict"`, with an R-tree |
+| `0.3.1-compat.duckdb.gz` | gffbase 0.3.1 | `merge_strategy="create_unique"`, no R-tree |
+| `0.3.1-strict.duckdb.gz` | gffbase 0.3.1 | `mode="strict"`, with an R-tree |
 
-All four come from `source.gff3` in this directory, with DuckDB 1.5.5, PyArrow
+All six come from `source.gff3` in this directory, with DuckDB 1.5.5, PyArrow
 27.0.0 and Python 3.12 on macOS arm64. They are stored gzipped, because DuckDB
 allocates about 6 MB for each.
 
@@ -32,3 +34,5 @@ Once a version is on PyPI, build its two files with that wheel:
         'tests/data/releases/source.gff3', '/tmp/strict.duckdb', mode='strict').conn.close()"
     gzip -9 -n -c /tmp/compat.duckdb > tests/data/releases/X.Y.Z-compat.duckdb.gz
     gzip -9 -n -c /tmp/strict.duckdb > tests/data/releases/X.Y.Z-strict.duckdb.gz
+
+Then add the version to the table above and to `tests/test_released_databases.py`, which names every release it expects.
