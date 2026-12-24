@@ -47,7 +47,17 @@ use validate::{GffError, ValidationProfile};
 // Phase 16: descriptive parser errors. Subclassing `PyValueError` keeps
 // legacy `pytest.raises(ValueError)` calls working while letting users
 // catch the more specific `GFFFormatError` for rich line-numbered context.
-create_exception!(_native, GFFFormatError, PyValueError);
+//
+// The module has to be the path Python imports it from: pickle looks the class
+// up there when a worker process hands the error back.
+create_exception!(
+    gffbase._native,
+    GFFFormatError,
+    PyValueError,
+    "A line of a GFF3 or GTF file breaks the format.\n\n\
+     ``line_no`` is the line, ``kind`` a short name for the problem, such as\n\
+     ``InvalidCoordinate``, and ``message`` describes it. A ``ValueError``."
+);
 
 /// Convert a structured `GffError` into a Python `GFFFormatError` with
 /// `.line_no`, `.kind`, and `.message` attributes attached on the

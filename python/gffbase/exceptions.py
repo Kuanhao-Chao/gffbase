@@ -52,6 +52,10 @@ class FeatureNotFoundError(Exception):
         Exception.__init__(self, f"feature not found: {feature_id}")
         self.feature_id = feature_id
 
+    def __reduce__(self):
+        # Rebuilt from the id. The default passes `args`, here the whole message.
+        return type(self), (self.feature_id,), vars(self)
+
 
 # ---------------------------------------------------------------------------
 # The three exceptions below subclass `ValueError`, where gffutils subclasses

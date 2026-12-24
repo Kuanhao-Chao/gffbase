@@ -131,6 +131,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   strict database's `update()` validates before it commits, it refused every
   update after that. `delete()` now removes those records with the feature.
 
+- **Two errors were damaged on the way out of a worker process.**
+  `GFFFormatError`, raised for a line that breaks the format, could not be
+  pickled, so from a `ProcessPoolExecutor` worker it arrived as a
+  `PicklingError`, without the line number. `FeatureNotFoundError` arrived with
+  its message doubled. Both now arrive as they were raised, and
+  `help(gffbase.GFFFormatError)` describes the class.
+
 - **Opening a gffutils database started an upgrade on it.** DuckDB can open
   SQLite files, and gffutils' tables include a `features` and a `meta`, so
   `FeatureDB("gffutils.db")` and `gffbase migrate` took one for a gffbase

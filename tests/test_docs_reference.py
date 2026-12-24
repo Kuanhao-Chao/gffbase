@@ -105,7 +105,7 @@ def test_the_api_page_covers_every_export():
         module = getattr(value, "__module__", None)
         qualified = f"{module}.{name}" if module else f"gffbase.{name}"
         # The compiled parser's exception class; `gffbase.exceptions` documents it.
-        qualified = qualified.replace("_native.", "gffbase.exceptions.")
+        qualified = qualified.replace("gffbase._native.", "gffbase.exceptions.")
         covered = {qualified, qualified.rpartition(".")[0]} & (modules | objects)
         if name not in plain and not covered:
             missing.append(qualified)
