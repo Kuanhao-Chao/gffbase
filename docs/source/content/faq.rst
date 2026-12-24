@@ -25,7 +25,7 @@ What is slower than in gffutils?
 A loop over your own list of IDs. Each call is a DuckDB query that takes about a
 millisecond, where SQLite needs a few hundredths of one. Pass the whole list to
 ``children_batched()`` instead. Loops over features that gffbase returned are
-fetched ahead, and take 1.4 to 3.5 times as long as in gffutils. The
+fetched ahead, and take 1.4 to 3.5 times as long as in gffutils (measured with 0.3.0). The
 :doc:`migration guide <migration>` shows both.
 
 .. _faq--why-does-my-ingest-fail-with-duplicateiderror:
@@ -80,7 +80,7 @@ Its ``anchor`` column says which of your IDs each row belongs to. See
 Is the database bigger than the SQLite one?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-No. It is 0.61× to 0.89× the size on the benchmark annotations, although it also
+No. It is 0.61× to 0.89× the size on the benchmark annotations with 0.3.0, although it also
 stores the whole hierarchy, because DuckDB compresses each column. A database that
 gffbase 0.2 built takes about twice the space of one built since 0.3.0. See
 :doc:`Performance <performance>`.

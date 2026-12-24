@@ -132,7 +132,7 @@ Loops, and when to batch
 
 A ``children()``, ``parents()`` or ``db[id]`` call on a feature that an open
 iterator handed you is prefetched: it is answered, with its neighbours', by
-one query, and the loop runs within 1.4 to 3.5x of ``gffutils``' speed.
+one query, and the loop takes 1.4 to 3.5x as long as in ``gffutils`` (measured with 0.3.0).
 
 .. code-block:: python
 

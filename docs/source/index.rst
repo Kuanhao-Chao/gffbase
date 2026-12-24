@@ -98,8 +98,9 @@ The table is generated from the committed benchmark results. See
 :doc:`content/performance` for the full sweep and :doc:`content/methodology`
 for how it was run.
 
-gffbase ingests each corpus 1.92× to 3.62× faster than ``gffutils``, into a
-smaller database. The ``peak RSS`` column measures ingest followed by a full
+gffbase 0.3.0 ingested each corpus 1.92× to 3.62× faster than ``gffutils``, into a
+smaller database, and 0.4.0 ingests as fast on the annotation measured with both
+(:ref:`performance--040-against-03`). The ``peak RSS`` column measures ingest followed by a full
 validation, which the default path does not run.
 
 .. BEGIN GENERATED: corpus-table

@@ -105,6 +105,57 @@ attribute of the finished database in the same process, and that is what takes t
 peaks at 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3), and ``validate_db()`` checks the attributes of 200
 features unless you ask for more.
 
+.. _performance--040-against-03:
+
+0.4.0 against 0.3
+-----------------
+
+The table above has not been measured again for 0.4.0. This smaller comparison ran the three versions in turn
+on MANE v1.5, on an Apple M1 Pro with one DuckDB thread. Each figure is the median of three runs. All
+versions stored the same rows and gave the same answers.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 13 13 13 13 14
+
+   * - Workload
+     - 0.3.0, DuckDB 1.5.5
+     - 0.3.1, DuckDB 1.5.5
+     - 0.4.0, DuckDB 1.5.5
+     - 0.3.1, DuckDB 2.0.1
+     - 0.4.0, DuckDB 2.0.1
+   * - Ingest
+     - 12.8 s
+     - 12.8 s
+     - 12.9 s
+     - 8.9 s
+     - 9.1 s
+   * - Peak memory during ingest
+     - 833 MiB
+     - 915 MiB
+     - 981 MiB
+     - 922 MiB
+     - 949 MiB
+   * - 5,000 ``region()`` queries
+     - 1.97 s
+     - 1.99 s
+     - 1.97 s
+     - 2.56 s
+     - 2.64 s
+   * - ``children_batched()`` on 5,000 genes
+     - 111 ms
+     - 111 ms
+     - 75 ms
+     - 109 ms
+     - 71 ms
+
+Peak memory varies between runs, from 818 to 983 MiB for 0.3.0 and from 872 to 1,104 MiB for 0.4.0, so
+those medians are rough.
+
+Two changes in 0.4.0 show only on larger work. Strict-mode ingest of GENCODE's GFF3 takes 142 s instead of
+368 s under DuckDB 1.5.5, and batches of 20,000 IDs on GENCODE take 20 to 77% less time. The
+:doc:`changelog <changelog>` has the figures.
+
 .. _performance--controlled-gtf-inference-and-synthesis:
 
 GTF without inference

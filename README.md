@@ -106,10 +106,10 @@ starts = torch.from_numpy(exons.column("start").to_numpy())
 `region_batched()` and `parents_batched()` work the same way. One trade to
 know: a loop over a gffbase iterator, such as
 `for g in db.features_of_type("gene"): db.children(g)`, is answered from a
-prefetch and takes 1.4 to 3.5 times as long as in `gffutils`, but a loop over
-ids you already hold, `for i in ids: db.children(i)`, is much slower than
-`gffutils`, because each call is a DuckDB statement of its own. That loop is
-what the batched API is for.
+prefetch and takes 1.4 to 3.5 times as long as in `gffutils` (measured with
+0.3.0), but a loop over ids you already hold, `for i in ids: db.children(i)`,
+is much slower than `gffutils`, because each call is a DuckDB statement of its
+own. That loop is what the batched API is for.
 
 End-to-end PyTorch and Hugging Face pipelines are in the
 [ML workflows cookbook](https://khchao.com/gffbase/content/cookbook_ml_workflows.html),
@@ -118,11 +118,12 @@ and every method has a snippet in the
 
 ## Measured against `gffutils`
 
-Measured across five canonical human-genome annotations, in one run on one
-machine from one commit: gffbase ingests each 1.92× to 3.62× faster than
-`gffutils`, into a database 0.61× to 0.89× the size of its SQLite file. The
-narrowest margin is GENCODE's GTF, where `gffutils` runs with parent
-inference off and its GTF path is a plain bulk insert.
+Measured with gffbase 0.3.0 across five canonical human-genome annotations, in
+one run on one machine from one commit: gffbase ingests each 1.92× to 3.62×
+faster than `gffutils`, into a database 0.61× to 0.89× the size of its SQLite
+file. The narrowest margin is GENCODE's GTF, where `gffutils` runs with parent
+inference off and its GTF path is a plain bulk insert. 0.4.0 ingests as fast on
+[the annotation measured with both](https://khchao.com/gffbase/content/performance.html#performance-040-against-03).
 
 <!-- BEGIN GENERATED: corpus-table -->
 | Corpus | Format | Lines | gffbase ingest | legacy ingest | speedup | peak RSS (ingest + full validation) | spatial qps | batched (5 k anchors) |
