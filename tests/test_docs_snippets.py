@@ -62,18 +62,53 @@ Directives:
     Exclude the block from the minimum-dependency documentation run and execute
     it in the dedicated ``pandas_docs`` gate, where ``gffbase[pandas]`` is an
     explicit dependency. A missing pandas install is a failure in that gate.
+    The examples above it on the page run first, in a namespace and a directory
+    of its own.
 
-Each page starts from the fixtures in `_namespace()`: the public imports and a
-`db` built from `tests/data/hierarchy.gff3`, so a page does not have to open
-with boilerplate a reader would not need.
+``rtree``
+    What the block prints depends on there being an R-tree. It is skipped where
+    none can be built: without the spatial extension, or with
+    ``GFFBASE_TEST_DISABLE_RTREE`` set.
+
+``corpus key="..."``
+    The block reads a real annotation: one of the pinned corpora in
+    `benchmarks/corpora.py`, named by its key. It runs under ``-m corpus``, in a
+    page namespace and working directory of its own, where the corpus file is
+    linked under its own filename -- so the block names the file exactly as a
+    reader who downloaded it would. Not downloaded, it is skipped.
+
+Shell examples
+--------------
+``bash`` blocks run too, through ``bash``, one working directory per page shared
+with the page's Python blocks, so a file one writes the other can read. ``gffbase``
+and ``python`` there are the interpreter running the tests. The directives are
+the same; a block that installs, downloads or builds says so in a ``skip``. One
+that is not skipped may run only the commands in ``_SHELL_COMMANDS``, which is
+checked before anything runs: a page's ``pip install`` must never reach the
+machine that is testing the page.
+
+A block nested in another directive -- a ``warning``, a ``tip``, a list item --
+counts like any other: it runs, or says why not.
+
+Each page starts with nothing imported and in an empty directory, as its reader
+does, and its blocks run in order. ``corpus`` blocks run in a tier of their own,
+so they cannot use what the page's other blocks define.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import re
+import shlex
+import shutil
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
+import duckdb
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -97,7 +132,12 @@ if not (REPO_ROOT / "docs" / "source").is_dir():
 # these deliberately external packages. Internal typos and missing transitive
 # dependencies must fail: both previously disappeared behind the blanket
 # ``except ModuleNotFoundError: skip`` below.
-OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"gffutils", "torch"})
+OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"datasets", "gffutils", "pyfaidx", "torch"})
+
+#: Optional packages an example can need without importing them, for
+#: `format="polars"` or for `to_numpy()` on an Arrow column. The error says
+#: which one, and it is an excuse only where that package is not installed.
+OPTIONAL_RESULT_PACKAGES = frozenset({"numpy", "pandas", "polars"})
 
 #: Files whose Python blocks are executed. Everything a user is likely to
 #: copy from, which includes the two root documents rendered on GitHub and PyPI.
@@ -105,32 +145,42 @@ DOC_ROOTS = ["docs/source", "README.md", "MIGRATION.md"]
 
 #: Markdown fences. Still needed: the two root documents stay Markdown because
 #: GitHub and PyPI render them, even though the site itself is now RST.
+#: The code languages extracted. `text` is console output or a listing, paired
+#: with the block above it; the others run.
+SHELL_LANGS = frozenset({"bash", "console", "shell", "sh"})
+_LANGS = "python|text|bash|console|shell|sh"
+
 _FENCE = re.compile(
     r"(?P<directives>(?:^[ \t]*<!--[ \t]*docs-test:[^\n]*-->[ \t]*\n)*)"
-    r"^```(?P<lang>python|text)\n(?P<body>.*?)^```",
+    rf"^```(?P<lang>{_LANGS})\n(?P<body>.*?)^```",
     re.M | re.S,
 )
 _DIRECTIVE = re.compile(r"<!--\s*docs-test:\s*(?P<verb>\w+)(?P<rest>[^>]*?)-->")
 
 #: The RST equivalent. A `code-block` body is an indented block, so it runs
-#: until the first non-blank line that is not indented; the body is dedented
-#: before execution. Directives are RST comments carrying the same text the
+#: until the first non-blank line indented no deeper than the directive; the
+#: body is dedented before execution. A directive may itself be indented --
+#: nested in a `warning`, a `tip` or a list item -- and its blocks count like
+#: any other: this pattern once matched only directives at the margin, so
+#: nested examples were neither run nor counted as skipped, and one of them
+#: was a SyntaxError. Directives are RST comments carrying the same text the
 #: HTML comments did, so the vocabulary did not change with the markup.
 _RST_BLOCK = re.compile(
     r"(?P<directives>(?:^[ \t]*\.\.[ \t]+docs-test:[^\n]*\n[ \t]*\n?)*)"
-    r"^\.\.[ \t]+code-block::[ \t]*(?P<lang>python|text)[ \t]*\n"
+    rf"^(?P<indent>[ \t]*)\.\.[ \t]+code-block::[ \t]*(?P<lang>{_LANGS})[ \t]*\n"
     r"[ \t]*\n"
-    r"(?P<body>(?:(?:[ \t]+[^\n]*)?\n)+)",
+    r"(?P<body>(?:[ \t]*\n|(?P=indent)[ \t]+[^\n]*\n)+)",
     re.M,
 )
 _RST_DIRECTIVE = re.compile(r"\.\.\s+docs-test:\s*(?P<verb>\w+)(?P<rest>[^\n]*)")
 _REASON = re.compile(r'reason\s*=\s*"(?P<reason>[^"]*)"')
+_KEY = re.compile(r'key\s*=\s*"(?P<key>[^"]*)"')
 
 
 class Snippet:
     """One fenced ``python`` block, with its file, line and directives."""
 
-    __slots__ = ("path", "line", "code", "verb", "reason", "lang", "expected_output")
+    __slots__ = ("path", "line", "code", "verb", "reason", "lang", "key", "expected_output")
 
     def __init__(
         self,
@@ -140,6 +190,7 @@ class Snippet:
         verb: str,
         reason: str,
         lang: str = "python",
+        key: str = "",
     ):
         self.path = path
         self.line = line
@@ -147,6 +198,8 @@ class Snippet:
         self.verb = verb
         self.reason = reason
         self.lang = lang
+        #: The corpus a `corpus` block reads, by its key in `benchmarks/corpora.py`.
+        self.key = key
         #: A ```text block immediately following this one, when it is labelled
         #: as this snippet's console output. Verified, not decorative.
         self.expected_output: str | None = None
@@ -186,20 +239,22 @@ def _parse(path: Path) -> list[Snippet]:
     directive_pattern = _RST_DIRECTIVE if rst else _DIRECTIVE
     out: list[Snippet] = []
     for match in pattern.finditer(text):
-        verb, reason = "run", ""
+        verb, reason, key = "run", "", ""
         for directive in directive_pattern.finditer(match.group("directives") or ""):
             verb = directive.group("verb")
             found = _REASON.search(directive.group("rest") or "")
             reason = found.group("reason") if found else ""
+            named = _KEY.search(directive.group("rest") or "")
+            key = named.group("key") if named else ""
         line = text.count("\n", 0, match.start("body")) + 1
         body = match.group("body")
         if rst:
             # The block is indented under its directive; run what the reader
             # would copy, not the indentation the markup needed.
             body = textwrap.dedent(body).strip("\n") + "\n"
-        out.append(Snippet(path, line, body, verb, reason, match.group("lang")))
+        out.append(Snippet(path, line, body, verb, reason, match.group("lang"), key))
 
-    # Pair `console output` text blocks with the python block above them.
+    # Pair `console output` text blocks with the python or shell block above them.
     # Writing the output by hand is exactly as rot-prone as the benchmark
     # tables were -- the first draft of `docs/gallery.md` already had one
     # transcribed wrong -- so a block that claims to be output gets checked
@@ -211,7 +266,7 @@ def _parse(path: Path) -> list[Snippet]:
             and snippet.verb == "skip"
             and "console output" in snippet.reason
             and paired
-            and paired[-1].lang == "python"
+            and (paired[-1].lang == "python" or paired[-1].lang in SHELL_LANGS)
         ):
             paired[-1].expected_output = snippet.code
             continue
@@ -224,8 +279,14 @@ def _all_snippets() -> list[Snippet]:
 
 
 ALL_SNIPPETS = _all_snippets()
-RUNNABLE = [s for s in ALL_SNIPPETS if s.lang == "python" and s.verb in {"run", "isolated"}]
+RUNNABLE = [
+    s for s in ALL_SNIPPETS if s.lang == "python" and s.verb in {"run", "isolated", "rtree"}
+]
 PANDAS_SNIPPETS = [s for s in ALL_SNIPPETS if s.lang == "python" and s.verb == "pandas"]
+SHELL_RUNNABLE = [
+    s for s in ALL_SNIPPETS if s.lang in SHELL_LANGS and s.verb in {"run", "isolated", "rtree"}
+]
+CORPUS_SNIPPETS = [s for s in ALL_SNIPPETS if s.verb == "corpus"]
 
 
 # ---------------------------------------------------------------------------
@@ -233,45 +294,19 @@ PANDAS_SNIPPETS = [s for s in ALL_SNIPPETS if s.lang == "python" and s.verb == "
 # ---------------------------------------------------------------------------
 
 
-def _namespace(tmp_path: Path) -> dict:
-    """The environment a documentation snippet starts in.
+def _namespace() -> dict:
+    """What a documentation snippet starts with: nothing, like the reader.
 
-    Deliberately small: a snippet that needs more than this should say so in
-    its own body, because the reader has no fixtures. What is pre-bound is
-    only what a reader would already have in scope after following the page
-    from the top -- the imports, and a database to query.
+    A database, the public names and some paths used to be bound here, so a
+    page could open with `create_db(HIERARCHY_PATH, ...)` and pass.
     """
-    import gffbase
-    from gffbase import (  # noqa: F401 - bound for snippet use
-        DataIterator,
-        Feature,
-        FeatureDB,
-        GFFWriter,
-        create_db,
-    )
+    return {"__name__": "__docs__"}
 
-    # A real database over the vendored hierarchy fixture: gene g1 -> mRNA
-    # t1/t2 -> exons and CDSs. Small enough to build per test, real enough
-    # that queries return rows.
-    db_path = tmp_path / "docs.duckdb"
-    db = create_db(str(DATA_DIR / "hierarchy.gff3"), str(db_path), force=True)
 
-    return {
-        "__name__": "__docs__",
-        "gffbase": gffbase,
-        "create_db": create_db,
-        "FeatureDB": FeatureDB,
-        "Feature": Feature,
-        "DataIterator": DataIterator,
-        "GFFWriter": GFFWriter,
-        "db": db,
-        # Paths a snippet can use instead of inventing a filename.
-        "GFF3_PATH": str(DATA_DIR / "simple.gff3"),
-        "GTF_PATH": str(DATA_DIR / "simple.gtf"),
-        "HIERARCHY_PATH": str(DATA_DIR / "hierarchy.gff3"),
-        "DB_PATH": str(db_path),
-        "TMP": tmp_path,
-    }
+def _as_shown(output: str) -> str:
+    """Output as a page shows it: tabs expanded as a terminal does, because a
+    page cannot hold one (see the tab test), and no trailing spaces."""
+    return "\n".join(line.expandtabs().rstrip() for line in output.strip().splitlines())
 
 
 def _close_quietly(namespace: dict) -> None:
@@ -296,12 +331,74 @@ def _is_allowed_missing_import(snippet: Snippet, missing: str | None) -> bool:
     return direct.search(snippet.code) is not None
 
 
+def _missing_result_package(exc: ImportError) -> str | None:
+    """The package in `OPTIONAL_RESULT_PACKAGES` that *exc* names, if it is not installed."""
+    import importlib.util
+
+    for name in sorted(OPTIONAL_RESULT_PACKAGES):
+        named = re.search(rf"\b{name}\b", str(exc), re.IGNORECASE)
+        if named and importlib.util.find_spec(name) is None:
+            return name
+    return None
+
+
 # One accumulating namespace AND one working directory per document, built
 # lazily. The directory matters as much as the namespace: `quickstart.md`
 # writes `demo.gff3` in its first block and opens it in the second, which only
 # works if both run in the same place -- exactly as they would for a reader.
 _PAGE_STATE: dict[Path, dict] = {}
 _PAGE_CWD: dict[Path, Path] = {}
+#: The same for `corpus` blocks, which run in their own tier: kept apart, so a
+#: page's default blocks never depend on what only the corpus tier ran.
+_CORPUS_PAGE_STATE: dict[Path, dict] = {}
+_CORPUS_PAGE_CWD: dict[Path, Path] = {}
+
+
+def _page_cwd(snippet: Snippet, tmp_path_factory, cwds: dict[Path, Path]) -> Path:
+    """The working directory a page's blocks share, made on first use."""
+    cwd = cwds.get(snippet.path)
+    if cwd is None or not cwd.is_dir():
+        # `tmp_path_factory`, NOT `tmp_path`: this project sets
+        # `tmp_path_retention_policy = "failed"`, so a passing test's
+        # `tmp_path` is deleted the moment it finishes -- and the next
+        # block on the page would then chdir into a directory that no
+        # longer holds the file the previous block wrote.
+        cwd = tmp_path_factory.mktemp("docs-" + snippet.path.stem)
+        cwds[snippet.path] = cwd
+    return cwd
+
+
+def _corpus_file(key: str) -> Path:
+    """The downloaded corpus `key` names, or a skip saying how to get it."""
+    from benchmarks.corpora import CORPORA, EXTENDED_CORPORA, corpus_path
+
+    record = next((c for c in (*CORPORA, *EXTENDED_CORPORA) if c["key"] == key), None)
+    assert record is not None, f"no pinned corpus has the key {key!r}"
+    path = corpus_path(record)
+    if not path.is_file():
+        how = "--extended" if record in EXTENDED_CORPORA else f"--only {key}"
+        pytest.skip(
+            f"{record['filename']} not downloaded: python benchmarks/download_corpora.py {how}"
+        )
+    return path
+
+
+def _require_rtree(snippet: Snippet) -> None:
+    from gffbase.ingest import _rtree_disabled_by_env, _try_load_spatial
+
+    if _rtree_disabled_by_env() or not _try_load_spatial(duckdb.connect()):
+        pytest.skip(f"{snippet.id} shows the output for a database with an R-tree")
+
+
+def _link_corpus(snippet: Snippet, cwd: Path) -> None:
+    """Make the corpus a `corpus` block reads appear in its working directory
+    under its own filename, as it would for a reader who downloaded it."""
+    source = _corpus_file(snippet.key)
+    link = cwd / source.name
+    if not link.exists():
+        if sys.platform == "win32":
+            pytest.skip("corpus examples link the corpus file, which needs POSIX")
+        link.symlink_to(source)
 
 
 # ---------------------------------------------------------------------------
@@ -316,54 +413,162 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
     raises. Fix the documentation, or mark the block with a reason if it
     genuinely cannot run against a 400-byte fixture.
     """
+    if snippet.verb == "rtree":
+        _require_rtree(snippet)
     if snippet.verb == "isolated":
         monkeypatch.chdir(tmp_path)
-        namespace = _namespace(tmp_path)
+        namespace = _namespace()
     else:
-        cwd = _PAGE_CWD.get(snippet.path)
-        if cwd is None or not cwd.is_dir():
-            # `tmp_path_factory`, NOT `tmp_path`: this project sets
-            # `tmp_path_retention_policy = "failed"`, so a passing test's
-            # `tmp_path` is deleted the moment it finishes -- and the next
-            # block on the page would then chdir into a directory that no
-            # longer holds the file the previous block wrote.
-            cwd = tmp_path_factory.mktemp("docs-" + snippet.path.stem)
-            _PAGE_CWD[snippet.path] = cwd
+        corpus = snippet.verb == "corpus"
+        states = _CORPUS_PAGE_STATE if corpus else _PAGE_STATE
+        cwd = _page_cwd(snippet, tmp_path_factory, _CORPUS_PAGE_CWD if corpus else _PAGE_CWD)
+        if corpus:
+            _link_corpus(snippet, cwd)
         monkeypatch.chdir(cwd)
-        namespace = _PAGE_STATE.get(snippet.path)
+        namespace = states.get(snippet.path)
         if namespace is None:
-            namespace = _namespace(cwd)
-            _PAGE_STATE[snippet.path] = namespace
+            namespace = _namespace()
+            states[snippet.path] = namespace
+    try:
+        _execute(snippet, namespace)
+    finally:
+        if snippet.verb == "isolated":
+            _close_quietly(namespace)
 
-    import contextlib
-    import io
 
+def _execute(snippet: Snippet, namespace: dict) -> None:
+    """Run a Python example in `namespace` and compare what it prints with the
+    console output the page shows under it, if any."""
     captured = io.StringIO()
     try:
         with contextlib.redirect_stdout(captured):
             exec(compile(snippet.code, snippet.id, "exec"), namespace)  # noqa: S102
-    except ModuleNotFoundError as exc:
+    except ImportError as exc:
         # Skipped rather than passed, so a developer with the optional package
         # still runs it and ``-rs`` reports the exact unchecked example.
-        if not _is_allowed_missing_import(snippet, exc.name):
+        missing = (
+            exc.name
+            if isinstance(exc, ModuleNotFoundError)
+            and _is_allowed_missing_import(snippet, exc.name)
+            else _missing_result_package(exc)
+        )
+        if missing is None:
             raise
-        pytest.skip(f"{snippet.id} needs the optional package {exc.name!r}")
+        pytest.skip(f"{snippet.id} needs the optional package {missing!r}")
     except Exception as exc:
         raise AssertionError(
             f"documentation snippet at {snippet.id} raised "
             f"{type(exc).__name__}: {exc}\n\n{snippet.code}"
         ) from exc
-    finally:
-        if snippet.verb == "isolated":
-            _close_quietly(namespace)
 
     if snippet.expected_output is not None:
-        actual = captured.getvalue().strip()
-        expected = snippet.expected_output.strip()
+        actual, expected = _as_shown(captured.getvalue()), _as_shown(snippet.expected_output)
         assert actual == expected, (
             f"the console output shown under {snippet.id} is not what the "
             f"snippet prints.\n\nshown in the docs:\n{expected}\n\n"
             f"actually printed:\n{actual}"
+        )
+
+
+#: The commands a shell example may run. `python` is limited further, below.
+_SHELL_COMMANDS = frozenset(
+    {"gffbase", "python", "cat", "echo", "grep", "head", "ls", "sort", "wc"}
+)
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+
+
+def _shell_commands(code: str) -> list[list[str]]:
+    """The words of each command in `code`, without assignments and redirections.
+
+    Reads the plain shell the pages use. Anything it cannot see through, such as
+    a command substitution or a heredoc, is a ValueError.
+    """
+    if re.search(r"`|\$\(|<<|<\(", code):
+        raise ValueError("command substitution and heredocs are not checked")
+    code = re.sub(r"\\\n", " ", code)
+    code = re.sub(r"(?m)(^|\s)#(\s.*)?$", r"\1", code)
+    lexer = shlex.shlex(code, posix=True, punctuation_chars=";|&()<>\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    commands: list[list[str]] = [[]]
+    redirected = False
+    for token in lexer:
+        if set(token) <= set(";|&()<>\n"):
+            redirected = bool(set(token) & set("<>"))
+            if not redirected:
+                commands.append([])
+        elif redirected:
+            redirected = False
+        elif commands[-1] or not _ASSIGNMENT.match(token):
+            commands[-1].append(token)
+    return [words for words in commands if words]
+
+
+def _shell_objection(code: str) -> str | None:
+    """Why this suite must not run a shell example, or None."""
+    try:
+        commands = _shell_commands(code)
+    except ValueError as exc:
+        return str(exc)
+    for name, *args in commands:
+        if name not in _SHELL_COMMANDS:
+            return f"runs {name!r}, which is not in _SHELL_COMMANDS"
+        if name == "python":
+            own_script = bool(args) and args[0].endswith(".py") and "/" not in args[0]
+            if not (args[:1] == ["-c"] or args[:2] == ["-m", "gffbase"] or own_script):
+                return f"runs python {' '.join(args[:2])}"
+    return None
+
+
+def _run_shell(snippet: Snippet, cwd: Path) -> None:
+    """Run a shell example the way a reader would, in `cwd`, and compare what it
+    prints with the console output the page shows under it, if any."""
+    objection = _shell_objection(snippet.code)
+    assert objection is None, f"{snippet.id} {objection}; not run"
+    if sys.platform == "win32":
+        pytest.skip("the documentation's shell examples are POSIX shell")
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    # `gffbase` and `python` are the interpreter running these tests -- the one
+    # whose gffbase is under test -- whatever else is on PATH.
+    script = (
+        "set -eo pipefail\n"
+        f'python() {{ "{sys.executable}" "$@"; }}\n'
+        f'gffbase() {{ "{sys.executable}" -m gffbase "$@"; }}\n' + snippet.code
+    )
+    # Unbuffered, so stdout and stderr interleave as they would on a terminal.
+    # The system's own PATH: no `pip` or `conda` the tester has set up is on it.
+    # A relative PYTHONPATH names nothing from the page's directory.
+    pythonpath = os.environ.get("PYTHONPATH", "")
+    env = {
+        **os.environ,
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": os.pathsep.join(
+            map(os.path.abspath, filter(None, pythonpath.split(os.pathsep)))
+        ),
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    proc = subprocess.run(
+        [bash, "-c", script],
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=900,
+    )
+    assert proc.returncode == 0, (
+        f"documentation shell example at {snippet.id} exited {proc.returncode}:\n"
+        f"{snippet.code}\n--- output ---\n{proc.stdout}"
+    )
+    if snippet.expected_output is not None:
+        actual, expected = _as_shown(proc.stdout), _as_shown(snippet.expected_output)
+        assert actual == expected, (
+            f"the console output shown under {snippet.id} is not what the "
+            f"example prints.\n\nshown in the docs:\n{expected}\n\nactually printed:\n{actual}"
         )
 
 
@@ -373,11 +578,110 @@ def test_documentation_snippet_runs(snippet: Snippet, tmp_path, tmp_path_factory
     _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
 
 
+def test_every_shell_example_that_runs_is_one_this_suite_may_run():
+    """An example that installs, clones or builds would do so on the machine
+    running the tests, in whichever environment its `pip` belongs to."""
+    unsafe = [
+        f"{s.id} {objection}"
+        for s in ALL_SNIPPETS
+        if s.lang in SHELL_LANGS and s.verb != "skip" and (objection := _shell_objection(s.code))
+    ]
+    assert not unsafe, 'mark these `skip reason="..."`:\n  ' + "\n  ".join(unsafe)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "pip install gffbase",
+        "python -m pip install gffbase",
+        "python benchmarks/download_corpora.py",
+        "PIP_USER=1 pip install gffbase",
+        "gffbase --version; pip install gffbase",
+        "gffbase --version && pip install gffbase",
+        "gffbase stats a.duckdb  # what is in it\npip install gffbase",
+        "# it's the first step\npip install gffbase",
+        "gffbase stats \\\n  a.duckdb\npip install gffbase",
+        "cat < a.txt | pip install -r /dev/stdin",
+        "(pip install gffbase)",
+        'echo "$(pip install gffbase)"',
+        "echo `pip install gffbase`",
+        "gffbase stats 'unfinished",
+        "git clone https://example.invalid/x",
+        "/opt/tool/bin/pip install gffbase",
+    ],
+)
+def test_a_shell_example_that_would_change_the_machine_is_refused(code):
+    assert _shell_objection(code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "gffbase --version",
+        "GFFBASE_THREADS=4 python my_script.py",
+        'python -c "import gffbase; print(gffbase.native_available())"   # True',
+        "gffbase rmdups in.gff3 > out.gff3 2> log.txt\ncat out.gff3 | head -3",
+        "# Validate it\ngffbase validate a.duckdb \\\n  --level full",
+    ],
+)
+def test_a_shell_example_that_only_uses_gffbase_is_allowed(code):
+    assert _shell_objection(code) is None
+
+
+@pytest.mark.parametrize("snippet", SHELL_RUNNABLE, ids=lambda s: s.id)
+def test_documentation_shell_example_runs(snippet: Snippet, tmp_path, tmp_path_factory):
+    """A shell example runs, in its page's working directory, and prints what
+    the page says it prints."""
+    if snippet.verb == "rtree":
+        _require_rtree(snippet)
+    cwd = (
+        tmp_path if snippet.verb == "isolated" else _page_cwd(snippet, tmp_path_factory, _PAGE_CWD)
+    )
+    _run_shell(snippet, cwd)
+
+
+@pytest.mark.corpus
+@pytest.mark.parametrize("snippet", CORPUS_SNIPPETS, ids=lambda s: s.id)
+def test_corpus_documentation_example_runs(snippet, tmp_path, tmp_path_factory, monkeypatch):
+    """An example that reads a real annotation runs against the pinned file."""
+    if snippet.lang in SHELL_LANGS:
+        cwd = _page_cwd(snippet, tmp_path_factory, _CORPUS_PAGE_CWD)
+        _link_corpus(snippet, cwd)
+        _run_shell(snippet, cwd)
+    else:
+        _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+
+
+def _python_examples_above(snippet: Snippet) -> list[Snippet]:
+    """What a reader has run by the time they reach `snippet`."""
+    return [
+        s
+        for s in ALL_SNIPPETS
+        if s.path == snippet.path
+        and s.line < snippet.line
+        and s.lang == "python"
+        and s.verb in {"run", "rtree", "pandas"}
+    ]
+
+
 @pytest.mark.pandas_docs
 @pytest.mark.parametrize("snippet", PANDAS_SNIPPETS, ids=lambda s: s.id)
-def test_pandas_documentation_snippet_runs(snippet, tmp_path, tmp_path_factory, monkeypatch):
-    """Pandas-specific examples run only in the environment that promises pandas."""
-    _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+def test_pandas_documentation_snippet_runs(snippet, tmp_path, monkeypatch):
+    """Pandas-specific examples run only in the environment that promises pandas.
+
+    The examples above one on its page run first, since this tier leaves them out.
+    """
+    monkeypatch.chdir(tmp_path)
+    namespace = _namespace()
+    try:
+        for earlier in _python_examples_above(snippet):
+            with contextlib.suppress(pytest.skip.Exception):
+                if earlier.verb == "rtree":
+                    _require_rtree(earlier)
+                _execute(earlier, namespace)
+        _execute(snippet, namespace)
+    finally:
+        _close_quietly(namespace)
 
 
 def test_every_skip_states_a_reason():
@@ -397,9 +701,56 @@ def test_every_skip_states_a_reason():
 
 def test_every_directive_is_recognised():
     """Catch a typo'd directive, which would otherwise silently mean `run`."""
-    known = {"run", "skip", "isolated", "pandas"}
+    known = {"run", "skip", "isolated", "pandas", "corpus", "rtree"}
     unknown = [(s.id, s.verb) for s in ALL_SNIPPETS if s.verb not in known]
     assert not unknown, f"unrecognised docs-test directives: {unknown}"
+
+
+def test_every_corpus_example_names_a_pinned_corpus():
+    """A `corpus` block names its file by a key in `benchmarks/corpora.py`,
+    which pins the URL and digest the reader is told to fetch."""
+    from benchmarks.corpora import CORPORA, EXTENDED_CORPORA
+
+    keys = {str(c["key"]) for c in (*CORPORA, *EXTENDED_CORPORA)}
+    bad = [(s.id, s.key) for s in CORPUS_SNIPPETS if s.key not in keys]
+    assert not bad, f"corpus examples naming no pinned corpus: {bad}"
+    code: dict[tuple[Path, str | None], str] = {}
+    for snippet in CORPUS_SNIPPETS:
+        page = (snippet.path, snippet.key)
+        code[page] = code.get(page, "") + snippet.code
+    for (path, key), text in code.items():
+        filename = next(
+            str(c["filename"]) for c in (*CORPORA, *EXTENDED_CORPORA) if c["key"] == key
+        )
+        assert filename in text, (
+            f"{path.name} has examples marked as reading {key!r}, and none names "
+            f"{filename}, the file a reader downloads"
+        )
+
+
+def test_the_usage_gallery_covers_every_public_method():
+    """The page says it has an example of every public method. It left out
+    eight, `all_features()` and `to_table()` among them, and called one that
+    does not exist."""
+    from gffbase import FeatureDB
+
+    page = (REPO_ROOT / "docs/source/content/usage_gallery.rst").read_text(encoding="utf-8")
+    public = [name for name in dir(FeatureDB) if not name.startswith("_") and name != "conn"]
+    missing = [name for name in public if not re.search(rf"\b{name}\b", page)]
+    assert not missing, f"FeatureDB members the usage gallery never shows: {missing}"
+
+
+def test_no_documentation_page_has_a_literal_tab():
+    """Sphinx expands tabs to spaces when it renders a page, so a GFF line
+    typed with literal tabs reaches a reader as spaces: the quickstart's first
+    example wrote a file gffbase could not read, once copied from the site.
+    Write ``\\t`` in a string instead."""
+    offenders = []
+    for path in _doc_files():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "\t" in line:
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{number}")
+    assert not offenders, "literal tabs in documentation: " + ", ".join(offenders)
 
 
 def test_the_docs_actually_contain_executable_snippets():
@@ -461,22 +812,73 @@ def test_internal_unlisted_and_transitive_import_failures_are_not_skipped(
         _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "format='polars' requires the optional polars package (pip install 'gffbase[polars]')",
+        "Cannot return a numpy.ndarray if NumPy is not present",
+    ],
+)
+@pytest.mark.parametrize("installed", [False, True])
+def test_a_result_format_whose_package_is_missing_is_skipped(
+    message, installed, tmp_path, tmp_path_factory, monkeypatch
+):
+    """The floors job installs neither; with the package installed the same error is a failure."""
+    import importlib.util
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if installed else None)
+    snippet = _synthetic_snippet(f"raise ImportError({message!r})\n")
+    with pytest.raises(ImportError if installed else pytest.skip.Exception):
+        _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+
+
+def test_a_shell_example_finds_what_a_relative_pythonpath_names(tmp_path, monkeypatch):
+    """The pure-Python release job runs with `PYTHONPATH=python`. An example runs
+    in a directory of its own, where that names nothing."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "only_here.py").write_text("print('found')\n", encoding="utf-8")
+    (tmp_path / "page").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PYTHONPATH", "lib")
+    snippet = _synthetic_snippet("python -c 'import only_here'\n")
+    snippet.expected_output = "found\n"
+    _run_shell(snippet, tmp_path / "page")
+
+
+def test_a_pandas_example_can_use_what_the_page_defined_above_it():
+    """The pandas tier runs these alone, and two of them failed because `db` was
+    made in an example the tier leaves out."""
+    for snippet in PANDAS_SNIPPETS:
+        above = _python_examples_above(snippet)
+        assert all(s.path == snippet.path and s.line < snippet.line for s in above)
+        assert any("db = " in s.code or "as db" in s.code for s in above), snippet.id
+
+
 #: How many snippets are currently exempt. A RATCHET, not a target: lower it
 #: when you make a snippet runnable, never raise it to make a failure go away.
 #:
-#: Most of the current exemptions are placeholder filenames and accession ids
-#: -- `create_db("annotation.gff3", ...)` -- which a reader substitutes. Many
-#: could be turned into self-contained examples that build their own input,
-#: the way `docs/guides/modes.md` and `docs/getting-started/quickstart.md` now
-#: do. That is a documentation improvement waiting to happen, and this number
-#: is the scoreboard for it.
+#: An example that needs a file can write it, or take one that ships in the
+#: package (`gffbase.example_filename`), so a placeholder name is no reason.
 #:
-#: Six of the exemptions are not that, and never will be: the SQL injection
-#: advisory demonstrates the attacks, so its blocks are payloads and elided
-#: before/after fragments. A runnable one would be a working exploit sitting in
-#: the documentation. They were outside the docs tree, and therefore outside
-#: this count, only while the advisory was not published on the site.
-MAX_SKIPPED = 66
+#: Six of the exemptions will stay: the SQL injection advisory demonstrates the
+#: attacks, so its blocks are payloads and elided before/after fragments. A
+#: runnable one would be a working exploit sitting in the documentation.
+MAX_SKIPPED = 8
+
+
+#: The same ratchet for shell examples. The exempt ones install packages,
+#: clone the repository, download corpora or build from source.
+MAX_SHELL_SKIPPED = 18
+
+
+def test_the_shell_skip_list_does_not_grow():
+    skipped = [s for s in ALL_SNIPPETS if s.lang in SHELL_LANGS and s.verb == "skip"]
+    assert len(skipped) <= MAX_SHELL_SKIPPED, (
+        f"{len(skipped)} shell examples are skipped, up from {MAX_SHELL_SKIPPED}: "
+        + ", ".join(s.id for s in skipped)
+    )
+    if len(skipped) < MAX_SHELL_SKIPPED:
+        pytest.fail(f"lower MAX_SHELL_SKIPPED to {len(skipped)}")
 
 
 def test_the_skip_list_does_not_grow():

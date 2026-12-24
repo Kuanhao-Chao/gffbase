@@ -3,44 +3,37 @@
 Analysis gallery
 ================
 
-Complete analyses, each one a real question with the code that answers it and
-the output it actually produces. Every Python block on this page runs in CI
-against the vendored ``tests/data/hierarchy.gff3`` fixture, so the numbers below
-are what the code prints — not what it printed once.
+Short analyses with their output. CI runs every example on this page. The
+:doc:`usage gallery <usage_gallery>` covers each method, and the
+:doc:`cookbooks <cookbooks>` work on whole-genome annotations.
 
-For per-method snippets see the :doc:`Usage gallery <usage_gallery>`; for
-corpus-specific workflows see the :doc:`Cookbooks <cookbooks>`.
-
-The setup every example below assumes:
+They all use a small file that ships with gffbase, one gene with two transcripts:
 
 .. code-block:: python
 
-   from gffbase import create_db
+   import gffbase
 
-   db = create_db(HIERARCHY_PATH, str(TMP / "gallery.duckdb"), force=True)
-
-----
+   source = gffbase.example_filename("hierarchy.gff3")
+   db = gffbase.create_db(source, "annotations.duckdb", force=True)
 
 .. _gallery--extract-splice-sites:
 
 Extract splice sites
 --------------------
 
-Every donor and acceptor in the annotation — the input a splice-site model
-like `Splam <https://khchao.com/splam/>`__ or
-`OpenSpliceAI <https://khchao.com/OpenSpliceAI/>`__ trains on. An intron is the
-gap between consecutive exons of the same transcript, so this is one sort and
-one pairwise walk.
+Splice-site models such as `Splam <https://khchao.com/splam/>`__ and
+`OpenSpliceAI <https://khchao.com/OpenSpliceAI/>`__ train on the donor and acceptor of every intron. An intron
+is the gap between two neighbouring exons of a transcript. The donor is at the end where transcription
+enters it, so on the minus strand that is the end with the higher coordinate:
 
 .. code-block:: python
 
    for tx in db.features_of_type("mRNA"):
        exons = sorted(db.children(tx.id, featuretype="exon"), key=lambda e: e.start)
        for left, right in zip(exons, exons[1:]):
-           print(
-               f"{tx.id}  donor {left.end + 1}  acceptor {right.start - 1}  "
-               f"intron {right.start - left.end - 1} bp"
-           )
+           first, last = left.end + 1, right.start - 1  # the intron, 1-based
+           donor, acceptor = (last, first) if tx.strand == "-" else (first, last)
+           print(f"{tx.id}  donor {donor}  acceptor {acceptor}  intron {last - first + 1} bp")
 
 .. docs-test: skip reason="console output of the block above"
 
@@ -48,28 +41,17 @@ one pairwise walk.
 
    t1  donor 201  acceptor 499  intron 299 bp
 
-.. tip::
-
-   **At whole-genome scale, batch it**
-
-   On a real annotation, fetch every exon in one query instead of looping:
-   ``db.children_batched(transcript_ids, featuretype="exon", format="arrow")``
-   returns an Arrow table with an ``anchor`` column naming each row's
-   transcript, so you can group without re-querying. See
-   :doc:`Machine learning workflows <cookbook_ml_workflows>`.
-
-``create_introns()`` gives you the intron features directly if you want them as
-``Feature`` objects rather than coordinates.
-
-----
+``create_introns()`` and ``create_splice_sites()`` return the same places as features. On a whole genome, get
+every exon in one query with ``db.children_batched(transcript_ids, featuretype="exon", format="arrow")``. Its
+``anchor`` column has the transcript of each row. See :doc:`Machine learning workflows <cookbook_ml_workflows>`.
 
 .. _gallery--pick-the-longest-isoform-per-gene:
 
 Pick the longest isoform per gene
 ---------------------------------
 
-The standard reduction to one transcript per gene — by **exonic** length, not
-genomic span, which is what ``children_bp`` measures.
+``children_bp`` adds up the lengths of a feature's children, so with exons it gives the length of the
+transcript without its introns:
 
 .. code-block:: python
 
@@ -85,18 +67,16 @@ genomic span, which is what ``children_bp`` measures.
 
    g1: t1 (202 exonic bp of 2 isoforms)
 
-For a curated answer rather than a computed one, MANE ships exactly one
-representative transcript per gene — see :doc:`MANE <cookbook_mane>`.
+The longest isoform is not always the one that matters. MANE Select is a transcript per gene that NCBI
+and Ensembl chose: see :doc:`MANE <cookbook_mane>`.
 
-----
+.. _gallery--count-the-exons-per-transcript:
 
-.. _gallery--exon-count-distribution:
+Count the exons per transcript
+------------------------------
 
-Exon-count distribution
------------------------
-
-Single-exon genes behave differently from multi-exon ones in almost every
-analysis, so this histogram is worth looking at before trusting a result.
+Transcripts with a single exon have no splice sites and are often handled separately. To see how many
+there are:
 
 .. code-block:: python
 
@@ -116,16 +96,12 @@ analysis, so this histogram is worth looking at before trusting a result.
    1 exon(s): 1 transcript(s)
    2 exon(s): 1 transcript(s)
 
-----
-
 .. _gallery--coding-fraction-per-transcript:
 
 Coding fraction per transcript
 ------------------------------
 
-How much of each transcript is protein-coding. A transcript with no CDS is a
-non-coding isoform, which this makes visible rather than silently averaging
-away.
+The share of each transcript that is translated. A transcript without a CDS shows as 0%:
 
 .. code-block:: python
 
@@ -142,16 +118,13 @@ away.
    t1: 162/202 bp coding (80%)
    t2: 0/201 bp coding (0%)
 
-----
-
 .. _gallery--hand-the-whole-annotation-to-pandas:
 
 Hand the whole annotation to pandas
 -----------------------------------
 
-When the analysis is columnar, skip ``Feature`` objects entirely.
-:doc:`to_table() <api>` takes the same filters as ``all_features()`` and
-returns Arrow, pandas or polars.
+:doc:`to_table() <api>` takes the same filters as ``all_features()`` and returns an Arrow table or a pandas or
+polars dataframe:
 
 .. code-block:: python
 
@@ -164,7 +137,7 @@ returns Arrow, pandas or polars.
 
    3 exons; ['id', 'seqid', 'source', 'featuretype', 'start', 'end']
 
-Restrict to a locus with ``limit=``, and get a dataframe instead:
+``limit=`` keeps one region, and ``format="df"`` returns a pandas dataframe:
 
 .. docs-test: pandas
 
@@ -173,33 +146,30 @@ Restrict to a locus with ``limit=``, and get a dataframe instead:
    region = db.to_table("exon", limit=("chr1", 100, 300), format="df")
    print(len(region), "exons in chr1:100-300")
 
-----
-
 .. _gallery--what-is-in-an-unfamiliar-annotation:
 
 What is in an unfamiliar annotation?
 ------------------------------------
 
-Before any of the above, from the shell:
+``gffbase stats`` counts the features of each type, names the sequences and says
+how the database was built. Close the database first, so that another process can
+open it:
+
+.. code-block:: python
+
+   db.close()
 
 .. code-block:: bash
 
    gffbase stats annotations.duckdb
 
-Feature counts by type, sequence count and names, and how the database was
-built. See :doc:`Command line <cli>`.
-
-----
+The :doc:`command line page <cli>` shows the output.
 
 .. _gallery--where-to-go-next:
 
 Where to go next
 ----------------
 
-- :doc:`Cookbooks <cookbooks>` — the same techniques against GENCODE,
-  RefSeq and MANE, at whole-genome scale.
-
-- :doc:`Machine learning workflows <cookbook_ml_workflows>` —
-  bulk extraction into PyTorch and Hugging Face with no per-row Python.
-
-- :doc:`Usage gallery <usage_gallery>` — one snippet per public method.
+- :doc:`Cookbooks <cookbooks>` for GENCODE, RefSeq and MANE as a whole.
+- :doc:`Machine learning workflows <cookbook_ml_workflows>` for PyTorch and Hugging Face.
+- :doc:`Usage gallery <usage_gallery>` for an example of each method.

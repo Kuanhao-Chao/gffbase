@@ -132,7 +132,12 @@ def create_db(
         With ``merge_strategy="merge"``, fields allowed to differ and be
         combined. ``start``/``end`` are rejected: they must stay numeric.
     pragmas :
-        Database pragmas.
+        DuckDB settings, applied to the ingest and to the returned handle.
+        Names DuckDB does not have, such as gffutils' SQLite pragmas, are
+        skipped. ``storage_compatibility_version`` chooses the new file's
+        storage format and is applied while the file is created; under
+        DuckDB 2 the default is ``"v1.4.0"``, which DuckDB 1.4.1 and later
+        can open.
     sort_attribute_values :
         Sort attribute values when features are rendered.
     dialect :

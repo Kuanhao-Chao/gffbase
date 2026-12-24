@@ -3,7 +3,7 @@
 License
 =======
 
-gffbase is released under the **Apache License, Version 2.0**.
+gffbase is released under the Apache License, Version 2.0.
 
 .. code-block:: text
 
@@ -20,10 +20,8 @@ gffbase is released under the **Apache License, Version 2.0**.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 The full text is in
-`LICENSE <https://github.com/Kuanhao-Chao/gffbase/blob/main/LICENSE>`__ and
-ships inside both the wheel and the source distribution.
-
-----
+`LICENSE <https://github.com/Kuanhao-Chao/gffbase/blob/main/LICENSE>`__, which is also in the wheel and the
+source distribution.
 
 .. _license--what-each-component-is-under:
 
@@ -39,23 +37,19 @@ What each component is under
    * - gffbase code and documentation
      - Apache-2.0, © 2026 Kuan-Hao Chao
    * - The Rust core (``rust/``)
-     - Apache-2.0, same
+     - Apache-2.0
    * - Vendored test fixtures under ``tests/data/upstream/``
-     - Copied from ``gffutils``, **MIT**; ``PROVENANCE.md`` records the source commit and the licence text
+     - Copied from ``gffutils``, MIT. ``PROVENANCE.md`` has the source commit and the license text
    * - DuckDB, PyArrow (runtime dependencies)
-     - MIT and Apache-2.0 respectively, installed by pip, not redistributed here
+     - MIT and Apache-2.0. pip installs them; they are not redistributed here
    * - Annotation corpora
-     - **Not redistributed.** Each is downloaded from its publisher under that publisher's terms — see :doc:`datasets`
+     - Not redistributed. Each comes from its publisher, under that publisher's terms: see :doc:`datasets`
 
 .. _license--in-short:
 
 In short
 --------
 
-Apache-2.0 permits commercial use, modification, distribution and private use,
-and asks that you preserve the copyright and licence notices and state
-significant changes. It also grants an explicit patent licence, which is the
-main reason it is used here rather than MIT.
-
-It does **not** grant rights in the annotation data you process, and it comes
-with no warranty.
+You may use, change and distribute gffbase, commercially too. Keep the copyright and license notices, and
+say what you changed in a file you modified. The license includes a patent grant and no warranty, and it
+does not cover the annotation data you process.

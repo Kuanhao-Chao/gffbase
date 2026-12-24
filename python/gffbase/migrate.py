@@ -39,13 +39,23 @@ migrated database is simply inert for fusion until `coalesce_multipart` runs.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 
 import duckdb
 
-from gffbase._dbutil import connect, in_transaction, scalar, scalar_or
+from gffbase._dbutil import (
+    CATALOG_SCOPE,
+    connect,
+    in_transaction,
+    refuse_foreign,
+    refuse_sqlite,
+    scalar,
+    scalar_or,
+)
 from gffbase.exceptions import SchemaVersionError
 from gffbase.schema import SCHEMA_VERSION, SEGMENTS_ALL_VIEW, build_closure
 
@@ -132,7 +142,8 @@ def _read_version(con: duckdb.DuckDBPyConnection) -> str | None:
 
 def _existing_columns(con: duckdb.DuckDBPyConnection, table: str) -> set[str]:
     rows = con.execute(
-        "SELECT column_name FROM duckdb_columns() WHERE table_name = ?", [table]
+        f"SELECT column_name FROM duckdb_columns() WHERE table_name = ? AND {CATALOG_SCOPE}",
+        [table],
     ).fetchall()
     return {r[0] for r in rows}
 
@@ -153,6 +164,16 @@ def _add_columns(con, table: str, columns, applied: list[str]) -> None:
         applied.append(f"{table}.{name}")
 
 
+def _roll_back(con: duckdb.DuckDBPyConnection) -> None:
+    """ROLLBACK, on the way out with another error.
+
+    Suppressed when it fails: DuckDB has already rolled back a COMMIT that
+    failed (a full disk), and the error to report is that one.
+    """
+    with contextlib.suppress(duckdb.Error):
+        con.execute("ROLLBACK")
+
+
 def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) -> MigrationResult:
     """Upgrade a schema v1 database to v2, in place.
 
@@ -170,11 +191,19 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
         if isinstance(target, duckdb.DuckDBPyConnection):
             con = target
         else:
-            con = connect(str(target))
+            # DuckDB would create the file, and a mistyped path would leave an
+            # empty database behind.
+            if not os.path.exists(target):
+                raise FileNotFoundError(f"no such database: {os.fspath(target)}")
+            con = connect(os.fspath(target))
             owned = True
 
+    name = "this connection" if con is target else str(target)
     try:
+        refuse_sqlite(con, name)
         found = _read_version(con)
+        if found is None:
+            refuse_foreign(con, name, finished=owned)
         current = found if found is not None else "1"
 
         if current == SCHEMA_VERSION:
@@ -217,8 +246,8 @@ def migrate_v1_to_v2(target, *, con: duckdb.DuckDBPyConnection | None = None) ->
                 ],
             )
             con.execute("COMMIT")
-        except Exception:
-            con.execute("ROLLBACK")
+        except BaseException:
+            _roll_back(con)
             raise
 
         _log.info("migrated %s from schema v1 to v%s", target, SCHEMA_VERSION)
@@ -297,6 +326,25 @@ def _reconstruct_raw_ids(con) -> int:
     return recovered
 
 
+def _load_spatial_if_indexed(con) -> None:
+    """Load the spatial extension when `features` has gffbase's R-tree index.
+
+    Until it is loaded DuckDB refuses to modify a table whose index type it
+    does not know. A FeatureDB loads it when it opens the file; a plain
+    connection has not.
+    """
+    has_rtree = scalar_or(
+        con,
+        "SELECT count(*) FROM duckdb_indexes() WHERE table_name = 'features' "
+        f"AND index_name = 'features_rtree' AND {CATALOG_SCOPE}",
+        0,
+    )
+    if has_rtree:
+        from gffbase.ingest import _try_load_spatial
+
+        _try_load_spatial(con)
+
+
 def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
     """Re-fuse rows a v1 `create_unique` split apart. Returns the count fused.
 
@@ -318,6 +366,18 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
     from gffbase.ingest import resolve_multipart
 
     con = db.conn if hasattr(db, "conn") else db
+    if con is db:
+        _load_spatial_if_indexed(con)
+    if hasattr(db, "_require_writable"):
+        # Notes a transaction the caller has open, so that the handle reads
+        # back the routing state set below once that transaction ends.
+        db._require_writable("coalesce_multipart")
+    version = _read_version(con) or "1"
+    if version != SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"coalesce_multipart() needs a schema v{SCHEMA_VERSION} database and this one is "
+            f"v{version}. gffbase.migrate.migrate_v1_to_v2() upgrades a v1 database."
+        )
     own_transaction = not in_transaction(con)
     if own_transaction:
         con.execute("BEGIN TRANSACTION")
@@ -325,7 +385,9 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
         _reconstruct_raw_ids(con)
         _record_run_rows(con)
         options = IngestOptions(mode="strict", on_multipart_conflict=on_multipart_conflict)
-        n = resolve_multipart(con, options, {}, has_spatial=_has_bbox(con))
+        n = resolve_multipart(
+            con, options, {}, has_spatial=_has_bbox(con), attributes_filed_by_line=True
+        )
         closure_rebuilt = _repoint_relations(con)
         con.execute(
             "INSERT OR REPLACE INTO meta(key, value) SELECT 'n_multipart', "
@@ -334,9 +396,9 @@ def coalesce_multipart(db, *, on_multipart_conflict: str = "error") -> int:
         con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('raw_id_valid', 'true')")
         if own_transaction:
             con.execute("COMMIT")
-    except Exception:
+    except BaseException:
         if own_transaction:
-            con.execute("ROLLBACK")
+            _roll_back(con)
         raise
 
     if hasattr(db, "_n_multipart"):

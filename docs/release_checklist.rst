@@ -1,14 +1,10 @@
 .. _release_checklist--020rc1-release-checklist:
 
-Release checklist (current: 0.3.1)
+Release checklist (current: 0.4.0)
 ==================================
 
-Written for 0.2.0 and kept for every release since; the version literals below
-name the release being prepared.
-
-This checklist stops at a tag-ready commit. Tagging, pushing, TestPyPI, PyPI,
-GitHub Releases, and security-advisory publication require an explicit release
-decision.
+Everything up to step 4 can be done without asking. Moving ``main``, pushing a tag and publishing an
+advisory each need the maintainer's explicit approval.
 
 .. _release_checklist--1-freeze-the-candidate:
 
@@ -21,7 +17,7 @@ decision.
 
 - Record each artifact's SHA-256 and inspect its file list.
 - Install the wheel into a clean environment and verify the Python package and
-  native extension report exactly ``0.3.1`` and resolve inside that environment.
+  native extension report exactly ``0.4.0`` and resolve inside that environment.
 
 - Run the installed-wheel parser sentinels, CLI entry point, and small database
   round trip without repository ``PYTHONPATH`` injection.
@@ -59,6 +55,9 @@ engines' correctness signatures match.
   output directory is inside the repository, and on network storage the ingest
   numbers measure the network.
 
+- Pass ``--candidate-version`` with the version under test. The published tables stay tied to the version
+  named in ``benchmarks/common.py``. Change that, and regenerate the tables, when the new results arrive.
+
 - Verify input hashes, environment provenance, result schema, correctness
   signatures, and full-validation reports. A censored comparator is a result:
   it records its cap, reports no wall time, and publishes no ratio.
@@ -70,12 +69,9 @@ engines' correctness signatures match.
 - Re-run an affected canonical row after any source, dependency, input, or
   harness change.
 
-The 36-job cluster campaign — thread scaling, GTF-inference controls, and the
-0.1.0 version bridge — is deeper evidence and remains supported, but it is not
-what a candidate has to clear. It measures roughly seven times the work for the
-same five published rows, and the parts a release depends on are exactly the
-five this section requires. Record which of the two produced the numbers being
-published; do not present one as the other.
+The 36-job cluster campaign adds thread scaling, GTF-inference controls and a comparison with 0.1.0. It is
+about seven times the work and a release does not need it. Say which of the two produced the published
+numbers.
 
 .. warning::
 
@@ -94,12 +90,12 @@ published; do not present one as the other.
    This does not affect the five-corpus canonical run, which does not go through
    ``preflight``.
 
-.. _release_checklist--4-preparebut-do-not-publishthe-release-metadata:
+.. _release_checklist--4-prepare-the-release-metadata:
 
-4. Prepare—but do not publish—the release metadata
---------------------------------------------------
+4. Prepare the release metadata
+-------------------------------
 
-- Give the changelog heading (``## [0.3.1]``) the actual approved release date
+- Give the changelog heading (``## [0.4.0]``) the actual approved release date
   -- the tag date -- and the same ``date-released`` in ``CITATION.cff``.
   ``tools/release_policy.py`` refuses a stable version whose two dates differ.
 
@@ -109,16 +105,32 @@ published; do not present one as the other.
 - Confirm package, Cargo, Python, changelog, citation, and documentation version
   literals agree.
 
+- Once CI passes on the release commit, start ``release.yml`` by hand with
+  ``publish`` left at false. It runs every qualification job and builds and
+  installs every artifact, as the tag will, and publishes nothing.
+
 - Produce the proposed tag, artifact hashes, release notes, benchmark run ID,
-  test summary, known limitations, and rollback instructions for review.
+  test summary and known limitations for review.
 
-.. _release_checklist--5-authorization-boundary:
+.. _release_checklist--5-release:
 
-5. Authorization boundary
--------------------------
+5. Release
+----------
 
-Only after explicit approval: create and push ``v0.3.1``, let the protected
-release workflow build from that tag, verify the trusted-publisher target, and
-publish the matching documentation and advisory. Never rebuild artifacts from a
-different commit to repair a failed upload; correct the source and create a new
-candidate.
+After the maintainer approves:
+
+- Merge the release pull request into ``main`` with a merge commit, or fast-forward ``main``. Don't squash
+  or rebase it: the rehearsal and the benchmark results name the release commit.
+- Push the tag ``v0.4.0`` on ``main``. It starts ``release.yml``, which repeats the checks, builds and
+  installs the files, and then waits.
+- Approve the ``pypi`` deployment on the page of that run. Nothing reaches PyPI before the maintainer does
+  this. The run then publishes and leaves a draft GitHub release.
+- Install the release from PyPI into empty environments, on the oldest and the newest Python, and run a
+  batched query. Check that the documentation site shows the new version.
+- Publish the GitHub release notes.
+- Build the two databases for ``tests/data/releases/`` with the published wheel (its ``PROVENANCE.md`` has
+  the commands), so that later versions are tested against them.
+
+A job that lost its machine or a download can be rerun on the same tag. GitHub refuses to move or delete a
+``v*`` tag, so any other failure needs a fix and the next version number. The same goes for a failed upload:
+never rebuild its files from another commit.

@@ -403,6 +403,33 @@ def test_an_update_joins_the_callers_transaction(gff3_db):
     assert "e6" in kids(gff3_db, "t1")
 
 
+def test_an_update_with_no_features_changes_nothing(gff3_db):
+    before = ids(gff3_db)
+    assert gff3_db.update("##gff-version 3\n# nothing here\n", from_string=True) is gff3_db
+    assert ids(gff3_db) == before
+
+
+def test_a_failed_update_inside_the_callers_transaction_is_left_to_the_caller(gff3_db, monkeypatch):
+    """gffbase rolls back only a transaction it opened. Inside the caller's,
+    the caller's ROLLBACK still has a transaction to roll back -- it would
+    raise had gffbase rolled it back already -- and undoes the update's
+    partial writes with everything else."""
+    from gffbase import _update
+
+    before = (ids(gff3_db), kids(gff3_db, "g1", level=None))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(_update, "_derive_edges", fail)
+    gff3_db.conn.execute("BEGIN TRANSACTION")
+    with pytest.raises(RuntimeError, match="disk full"):
+        gff3_db.update([line("chr1\tt\tmRNA\t1\t900\t.\t+\t.\tID=t2;Parent=g1")])
+    gff3_db.conn.execute("ROLLBACK")
+    assert (ids(gff3_db), kids(gff3_db, "g1", level=None)) == before
+    assert_valid(gff3_db)
+
+
 def test_in_transaction_detects_an_open_transaction():
     import duckdb
     from gffbase._dbutil import in_transaction
@@ -413,3 +440,53 @@ def test_in_transaction_detects_an_open_transaction():
     assert in_transaction(con)
     con.execute("ROLLBACK")
     assert not in_transaction(con)
+
+
+def test_an_update_whose_own_rows_collide_records_the_rename(gff3_db):
+    """Two new rows share an id but differ: `merge` falls back to renaming the
+    second, and the rename is recorded in `duplicates` as at ingest."""
+    gff3_db.update(
+        [
+            line("chr1\tt\tgene\t2000\t2100\t.\t+\t.\tID=gX"),
+            line("chr1\tt\tgene\t3000\t3100\t.\t+\t.\tID=gX"),
+        ],
+        merge_strategy="merge",
+    )
+    assert {"gX", "gX_1"} <= set(ids(gff3_db))
+    assert ("gX", "gX_1") in gff3_db.conn.execute("SELECT * FROM duplicates").fetchall()
+    assert_valid(gff3_db)
+
+
+def test_an_update_whose_rows_are_all_dropped_changes_nothing(gff3_db):
+    before = ids(gff3_db)
+    gff3_db.update([line("chr1\tt\tgene\t2000\t2100\t.\t+\t.\tID=gX")], transform=lambda f: None)
+    assert ids(gff3_db) == before
+
+
+def test_an_update_of_ids_already_there_under_warning_adds_nothing(gff3_db):
+    before = (ids(gff3_db), kids(gff3_db, "g1", level=None))
+    gff3_db.update([line("chr1\tt\tgene\t5\t50\t.\t+\t.\tID=g1")], merge_strategy="warning")
+    assert (ids(gff3_db), kids(gff3_db, "g1", level=None)) == before
+    assert (gff3_db["g1"].start, gff3_db["g1"].end) == (1, 1000)
+
+
+def test_an_update_renaming_a_duplicate_steps_past_an_id_already_taken(gff3_db):
+    gff3_db.update([line("chr1\tt\tgene\t2000\t2100\t.\t+\t.\tID=g1_1")])
+    gff3_db.update(
+        [line("chr1\tt\tgene\t3000\t3100\t.\t+\t.\tID=g1")], merge_strategy="create_unique"
+    )
+    assert (gff3_db["g1_2"].start, gff3_db["g1_1"].start) == (3000, 2000)
+
+
+def test_a_gtf_update_that_adds_nothing_leaves_the_inferred_parents_alone():
+    """Every row the update holds is already there, so under "warning" it
+    adds nothing, and there is no new child for a parent to stretch over."""
+    from gffbase import create_db
+
+    transcript = 'chr1\ts\ttranscript\t1\t100\t.\t+\t.\tgene_id "G"; transcript_id "T";\n'
+    exon = 'chr1\ts\texon\t1\t100\t.\t+\t.\tgene_id "G"; transcript_id "T";\n'
+    db = create_db(transcript + exon, ":memory:", from_string=True)
+    before = sorted(str(f) for f in db.all_features())
+    db.update(transcript, from_string=True, merge_strategy="warning", make_backup=False)
+    assert sorted(str(f) for f in db.all_features()) == before
+    db.close()

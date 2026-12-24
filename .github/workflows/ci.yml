@@ -37,9 +37,9 @@ jobs:
     name: Lint (ruff + rustfmt + clippy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           # 3.12, not 3.11: this job also runs the Sphinx build, and Sphinx 9
           # requires >= 3.12. On 3.11 the docs extra does not even resolve.
@@ -99,18 +99,18 @@ jobs:
   # Test matrix — exhaustive over the *routing* axis (rtree vs btree).
   #   3 OS x 3 Python x 2 spatial paths, minus 4 Windows excludes = 14 cells,
   #   plus 4 pinned-DuckDB cells = 18.
-  #   Python is sampled at the floor (3.10), a middle version (3.12), and the
-  #   newest supported (3.14). Windows keeps only the floor: the extra Windows
+  #   Python is sampled at the floor (3.11), a middle version (3.13), and the
+  #   newest supported (3.15). Windows keeps only the floor: the extra Windows
   #   cells exercise the same abi3 wheel and add no Rust- or DuckDB-specific
   #   signal.
   #
-  #   The 14 cells install whatever DuckDB pip resolves ("floating"): 1.x on
-  #   Python 3.10, which DuckDB 2 does not support, and 2.x on 3.11 and later.
-  #   So which DuckDB line a cell tests changes under it when DuckDB releases
-  #   -- that is how 2.0 turned `main` red on 2026-10-26 with no commit to
-  #   point at. The pinned cells keep both lines covered on a modern Python
-  #   whichever way the floating cells move, and every cell prints what it
-  #   resolved.
+  #   The 14 cells install whatever DuckDB pip resolves ("floating") -- 2.x on
+  #   every supported Python since 3.10, the one that still got 1.x, left the
+  #   matrix. Which DuckDB line a cell tests changes under it when DuckDB
+  #   releases -- that is how 2.0 turned `main` red on 2026-10-26 with no commit
+  #   to point at. The pinned cells (and the floors job, on 1.4.1) keep both
+  #   lines covered whichever way the floating cells move, and every cell
+  #   prints what it resolved.
   # ------------------------------------------------------------------------
   test:
     # The floating cells keep the names required status checks know them by.
@@ -120,24 +120,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.10", "3.12", "3.14"]
+        python-version: ["3.11", "3.13", "3.15"]
         spatial: [rtree, btree]
         duckdb: [floating]
         exclude:
           - os: windows-latest
-            python-version: "3.12"
+            python-version: "3.13"
           - os: windows-latest
-            python-version: "3.14"
+            python-version: "3.15"
         # Each overrides `duckdb: floating`, so GitHub adds a cell rather than
         # folding these keys into the existing ubuntu cell of the same Python.
         include:
           - { os: ubuntu-latest, python-version: "3.12", spatial: rtree, duckdb: "1.5" }
           - { os: ubuntu-latest, python-version: "3.12", spatial: btree, duckdb: "1.5" }
-          - { os: ubuntu-latest, python-version: "3.13", spatial: rtree, duckdb: "2" }
-          - { os: ubuntu-latest, python-version: "3.13", spatial: btree, duckdb: "2" }
+          - { os: ubuntu-latest, python-version: "3.14", spatial: rtree, duckdb: "2" }
+          - { os: ubuntu-latest, python-version: "3.14", spatial: btree, duckdb: "2" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
 
       # `dtolnay/rust-toolchain` ships a *different action.yml per branch* --
@@ -154,13 +154,13 @@ jobs:
           components: clippy
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Cache Cargo registry & target/
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust -> rust/target
           shared-key: ${{ matrix.os }}-cargo
@@ -251,13 +251,11 @@ jobs:
         # either a permanently red cell or a threshold set to the weakest
         # platform for every platform.
         #
-        # 96, not 99. The 99 was never met: it was set when `*/_pyfallback/*`
-        # was omitted from measurement entirely, and the omit was removed in
-        # 0.2.0 as its own comment promised. A gate nobody has ever passed is
-        # not a standard.
+        # Measured for 0.4.0: 99.2 to 99.3% on Linux and macOS, 98.3% on
+        # Windows. Raise the numbers when the measured ones rise.
         run: |
-          MIN=95
-          [ "$RUNNER_OS" = "Windows" ] && MIN=92
+          MIN=99
+          [ "$RUNNER_OS" = "Windows" ] && MIN=98
           pytest -q --cov=gffbase --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=$MIN
 
       - name: Run pytest — B-tree fallback path
@@ -265,18 +263,19 @@ jobs:
         shell: bash
         env:
           GFFBASE_TEST_DISABLE_RTREE: "1"
-        # B-tree cells skip the R-tree-specific tests, so the R-tree-only
-        # branches are unreachable here; the threshold is a point lower to
-        # keep the gate meaningful for the B-tree-reachable code rather than
-        # vacuous. Windows is lower again, for the pybedtools reason above.
+        # These cells skip the R-tree tests, so the code only those reach is
+        # not covered. Measured for 0.4.0: 99.0 to 99.1% on Linux and macOS,
+        # 98.1% on Windows, which is lower for the pybedtools reason above. The
+        # minimum is a point under the R-tree one, because at 99 two uncovered
+        # lines would fail the lowest cell.
         run: |
-          MIN=94
-          [ "$RUNNER_OS" = "Windows" ] && MIN=91
+          MIN=98
+          [ "$RUNNER_OS" = "Windows" ] && MIN=97
           pytest -q --cov=gffbase --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=$MIN
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.os }}-py${{ matrix.python-version }}-${{ matrix.spatial }}-duckdb-${{ matrix.duckdb }}
           path: |
@@ -284,9 +283,9 @@ jobs:
             htmlcov/
 
       - name: Smoke-test pip install . (PyPI build path)
-        # Only on the floating ubuntu-3.12-rtree cell — running this on every
+        # Only on the floating ubuntu-3.13-rtree cell — running this on every
         # cell would triple CI wall time without adding signal.
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' && matrix.spatial == 'rtree' && matrix.duckdb == 'floating'
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' && matrix.spatial == 'rtree' && matrix.duckdb == 'floating'
         shell: bash
         run: |
           python -m venv /tmp/_install_smoke
@@ -317,10 +316,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@c18ebc01c713fe144ce50311473bf5c1b15b8e08 # 1.83
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - name: Install gffbase + the oracle
         run: |
@@ -346,6 +345,11 @@ jobs:
       - name: Database-signature contract
         run: pytest -q tests/test_database_signature.py
 
+      # Marked, so the default suite leaves them out. Without this step only a
+      # release runs them.
+      - name: Documentation examples that need pandas
+        run: pytest -q tests/test_docs_snippets.py -m pandas_docs
+
   # ------------------------------------------------------------------------
   # Sdist build smoke test — confirms `python -m build --sdist` produces a
   # tarball that contains the Rust crate (so PyPI users can rebuild).
@@ -355,9 +359,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.11" }
       - run: pip install --upgrade pip build
       - run: python -m build --sdist
@@ -390,7 +394,7 @@ jobs:
               exit 1
             fi
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -406,11 +410,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: lint
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@c18ebc01c713fe144ce50311473bf5c1b15b8e08 # 1.83
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with: { python-version: "3.10" }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.11" }
       - name: Build extension
         run: |
           python -m pip install --upgrade pip

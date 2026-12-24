@@ -36,7 +36,13 @@ pub fn parse_attributes(
     decode_url_escapes: bool,
     compat_whole_value_quotes: bool,
 ) -> Result<ParsedAttributes, String> {
-    parse_attributes_observing(blob, decode_url_escapes, compat_whole_value_quotes, true)
+    parse_attributes_observing(
+        blob,
+        decode_url_escapes,
+        compat_whole_value_quotes,
+        false,
+        true,
+    )
 }
 
 /// As `parse_attributes`. With `observe` false the returned dialect is
@@ -48,6 +54,7 @@ pub fn parse_attributes_observing(
     blob: &str,
     decode_url_escapes: bool,
     compat_whole_value_quotes: bool,
+    keep_spaces: bool,
     observe: bool,
 ) -> Result<ParsedAttributes, String> {
     let mut out: AttributePairs = Vec::new();
@@ -63,10 +70,12 @@ pub fn parse_attributes_observing(
         // Detect leading / trailing semicolons.
         obs.leading_semicolon = blob.trim_start().starts_with(';');
         obs.trailing_semicolon = blob.trim_end().ends_with(';');
-        if blob.contains("; ") {
-            obs.field_separator = "; ".into();
-        } else if blob.contains(" ; ") {
+        // ` ; ` before `; `, as gffutils tests them: every ` ; ` column
+        // also contains `; `, so the other order never recorded the wider one.
+        if blob.contains(" ; ") {
             obs.field_separator = " ; ".into();
+        } else if blob.contains("; ") {
+            obs.field_separator = "; ".into();
         } else {
             obs.field_separator = ";".into();
         }
@@ -75,13 +84,19 @@ pub fn parse_attributes_observing(
     // Decide GFF3 vs GTF: GFF3 has `key=value`; GTF has `key "value"` or
     // `key value` (space separator). The first non-empty record decides per-line.
     let segments = split_top_level_semicolons(blob, &mut obs);
+    // `ID=g1 ; Name=x` spaces its semicolons, and gffutils splits on ` ; `:
+    // the space before each `;` is separator spelling, not the value's last
+    // byte. Kept, it named `g1 `. Compat only; strict keeps every byte, and
+    // `keep_spaces` reads as gffbase 0.3 did, for a database that 0.3 built.
+    let spaced_semicolons = compat_whole_value_quotes && !keep_spaces && blob.contains(" ; ");
+    let last = segments.len().saturating_sub(1);
 
     // Each key with its value count so far, in first-seen order. A line has a
     // handful of keys, so a scan beats hashing an owned copy of each.
     let mut keys: Vec<(&str, i32)> = Vec::new();
     let mut detected_fmt: Option<Format> = None;
 
-    for raw_seg in segments {
+    for (index, raw_seg) in segments.into_iter().enumerate() {
         // Leading inter-attribute whitespace is separator spelling.  The
         // remainder, especially GFF3 bytes after '=', is literal value data.
         let seg = raw_seg.trim_start();
@@ -117,11 +132,15 @@ pub fn parse_attributes_observing(
                 let spaced_separator = seg
                     .find('=')
                     .is_some_and(|i| seg[..i].ends_with(char::is_whitespace));
-                if spaced_separator {
-                    strip_whole_quotes(raw_val.trim_matches(' '))
+                let mut value = if spaced_separator {
+                    raw_val.trim_matches(' ')
                 } else {
-                    strip_whole_quotes(raw_val)
+                    raw_val
+                };
+                if spaced_semicolons && index < last {
+                    value = value.strip_suffix(' ').unwrap_or(value);
                 }
+                strip_whole_quotes(value)
             } else {
                 (raw_val, false)
             }

@@ -34,7 +34,7 @@ __all__ = ["Gene", "Track"]
 
 
 class Gene:
-    """One gene as a stack of `Track`s: transcripts thin, UTRs thicker, CDS thickest.
+    """One gene as a stack of `Track` objects: transcripts thin, UTRs thicker, CDS thickest.
 
     The featuretype names are parameters because the same biology is spelled
     differently by different sources -- GTF says `3'UTR` where FlyBase GFF says
@@ -54,8 +54,8 @@ class Gene:
     ):
         if not _HAVE_TRACK:
             raise ImportError(
-                "pybedtools (with matplotlib) is required for gffbase.contrib.plotting; "
-                "install it with `pip install gffbase[pybedtools] matplotlib`"
+                "pybedtools and matplotlib are required for gffbase.contrib.plotting; "
+                "install them with `pip install 'gffbase[plot]'`"
             )
         from gffbase.helpers import asinterval
 

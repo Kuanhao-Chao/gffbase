@@ -29,6 +29,7 @@ not only in a message.
 from __future__ import annotations
 
 import gzip
+import json
 import logging
 import re
 import shutil
@@ -393,6 +394,42 @@ def test_validate_strict_is_still_green_on_a_healthy_database(db_path, capsys):
     assert "0 error(s), 0 warning(s)" in err
 
 
+def test_validate_json_puts_one_document_and_nothing_else_on_stdout(db_path, capsys):
+    code, out, err = run(capsys, "validate", db_path, "--format", "json")
+    assert code == 0
+    doc = json.loads(out)
+    assert doc["schema"] == "gffbase.validation/1"
+    assert (doc["ok"], doc["passed"], doc["strict"], doc["level"]) == (True, True, False, "full")
+    assert Path(doc["database"]).resolve() == Path(db_path).resolve()
+    assert "ok      INV-" not in out
+    assert "0 error(s), 0 warning(s)" in err
+
+
+@pytest.mark.parametrize(("flags", "code"), [((), 1), (("--strict",), 1)])
+def test_validate_json_keeps_the_exit_status_on_a_corrupt_database(db_path, capsys, flags, code):
+    _corrupt(db_path)
+    status, out, err = run(capsys, "validate", db_path, "--format", "json", *flags)
+    assert status == code
+    doc = json.loads(out)
+    assert doc["ok"] is False and doc["passed"] is False
+    assert {"INV-6", "INV-15"} <= {v["id"] for v in doc["violations"]}
+    assert "ERROR   INV-15" not in err, "the violations are in the document"
+    assert "1 error(s), 1 warning(s)" in err
+
+
+def test_validate_json_strict_fails_a_warning_only_database(db_path, capsys):
+    from gffbase.interface import FeatureDB
+
+    db = FeatureDB(db_path)
+    db.conn.execute("INSERT INTO edges VALUES ('ghost', 'e1')")
+    db.conn.execute("INSERT INTO closure VALUES ('ghost', 'e1', 1)")
+    db.conn.close()
+    lenient = run(capsys, "validate", db_path, "--format", "json")
+    strict = run(capsys, "validate", db_path, "--format", "json", "--strict")
+    assert lenient[0] == 0 and json.loads(lenient[1])["passed"] is True
+    assert strict[0] == 1 and json.loads(strict[1])["passed"] is False
+
+
 # ---------------------------------------------------------------------------
 # Read commands open read-only
 # ---------------------------------------------------------------------------
@@ -581,6 +618,30 @@ def test_migrate_coalesce_refuses_a_current_database(db_path, capsys):
     assert "coalesced" in err
 
 
+def test_migrate_coalesce_closes_the_database(db_path, capsys, monkeypatch):
+    """It left the handle open: a caller of `main()` kept the file locked."""
+    from gffbase.interface import FeatureDB
+
+    opened = []
+    load = FeatureDB._load
+
+    def record(self, *args):
+        opened.append(self)
+        return load(self, *args)
+
+    monkeypatch.setattr(FeatureDB, "_load", record)
+    code, _out, _err = run(capsys, "migrate", db_path, "--coalesce")
+    assert code == 0
+    assert opened and all(db._closed for db in opened)
+
+
+def test_migrate_reports_a_missing_file_in_one_line(tmp_path, capsys):
+    code, out, err = run(capsys, "migrate", str(tmp_path / "typo.duckdb"))
+    assert (code, out) == (1, "")
+    assert err.startswith("gffbase migrate: FileNotFoundError: no such database")
+    assert err.count("\n") == 1
+
+
 # ---------------------------------------------------------------------------
 # `python -m gffbase`
 # ---------------------------------------------------------------------------
@@ -651,6 +712,25 @@ def test_stats_reports_the_shape_of_the_database(tmp_path, capsys):
     assert "compat" in captured
 
 
+@pytest.mark.parametrize("rtree", [True, False], ids=["r-tree", "no-r-tree"])
+def test_stats_names_the_spatial_index_only_when_there_is_one(tmp_path, capsys, monkeypatch, rtree):
+    """Without the R-tree, `region()` filters a scan; no B-tree serves it, so
+    the label says `none` rather than naming an index the database lacks."""
+    if not rtree:
+        monkeypatch.setenv("GFFBASE_TEST_DISABLE_RTREE", "1")
+    out = str(tmp_path / "s.duckdb")
+    db = create_db("chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=g1\n", out, from_string=True)
+    built = db._rtree_built
+    db.close()
+    if rtree and not built:
+        pytest.skip("the spatial extension did not load here")
+
+    code, text, _ = run(capsys, "stats", out)
+    assert code == 0
+    (line,) = [row for row in text.splitlines() if row.startswith("index ")]
+    assert line.split() == ["index", "R-tree" if rtree else "none"]
+
+
 def test_stats_reports_discontinuous_features(tmp_path, capsys):
     """A multipart corpus says so; an ordinary one stays quiet about it."""
     src = tmp_path / "m.gff3"
@@ -707,3 +787,24 @@ def test_the_traceback_is_there_when_asked_for(tmp_path, monkeypatch):
 
     with pytest.raises(EmptyInputError):
         main(["create", str(tmp_path / "empty.gff3"), "--output", str(tmp_path / "o.duckdb")])
+
+
+def test_an_interrupt_exits_130_with_one_line(db_path, capsys, monkeypatch):
+    from gffbase import cli
+
+    def interrupted(args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "cmd_stats", interrupted)
+    assert run(capsys, "stats", db_path) == (130, "", "gffbase: interrupted\n")
+
+
+def test_stats_on_a_database_with_nothing_left_in_it(tmp_path, capsys):
+    path = str(tmp_path / "empty.duckdb")
+    db = create_db("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n", path, from_string=True)
+    db.delete("g1")
+    db.close()
+    code, out, err = run(capsys, "stats", path)
+    assert code == 0, err
+    assert "features    0" in out
+    assert "sequences   0" in out

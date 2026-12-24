@@ -35,12 +35,21 @@ relation too, so erroring on it would be a divergence rather than a repair.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from pathlib import Path
 
 import pytest
 from gffbase import create_db
-from gffbase.validate import ERROR, WARNING, ValidationError, validate_db
+from gffbase.validate import (
+    ERROR,
+    WARNING,
+    ValidationError,
+    ValidationReport,
+    Violation,
+    validate_db,
+)
 
 UPSTREAM = Path(__file__).parent / "data" / "upstream"
 
@@ -658,3 +667,209 @@ def test_full_validation_of_a_v1_file_skips_what_needs_segments(tmp_path):
     assert not report.violations, [str(v) for v in report.violations]
     assert any(s.startswith("INV-12 (attributes_reparse)") for s in report.skipped)
     assert "INV-11-exact" in report.checked_ids
+
+
+# ---------------------------------------------------------------------------
+# The JSON document: gffbase.validation/1
+# ---------------------------------------------------------------------------
+
+#: The document's fields, in order. Adding one is allowed under the same
+#: schema id; changing or removing one needs a new id -- and a changelog entry.
+DOCUMENT_FIELDS = [
+    "schema",
+    "gffbase",
+    "duckdb",
+    "database",
+    "level",
+    "strict",
+    "ok",
+    "passed",
+    "summary",
+    "checked",
+    "skipped",
+    "attributes",
+    "violations",
+]
+CHECK_FIELDS = ["id", "invariant", "name", "status"]
+SKIP_FIELDS = ["id", "invariant", "name", "reason"]
+VIOLATION_FIELDS = ["id", "invariant", "name", "severity", "count", "detail", "examples"]
+
+
+def test_the_json_document_of_a_clean_database(tmp_path):
+    import duckdb
+    import gffbase
+
+    src = tmp_path / "in.gff3"
+    src.write_text(SPLIT_CDS)
+    path = tmp_path / "x.duckdb"
+    db = create_db(str(src), str(path), mode="strict")
+    report = validate_db(db, level="full")
+    doc = json.loads(report.to_json())
+    assert list(doc) == DOCUMENT_FIELDS
+    assert doc["schema"] == "gffbase.validation/1"
+    assert (doc["gffbase"], doc["duckdb"]) == (gffbase.__version__, duckdb.__version__)
+    assert Path(doc["database"]).resolve() == path.resolve()
+    assert (doc["level"], doc["strict"], doc["ok"], doc["passed"]) == ("full", False, True, True)
+    assert doc["summary"] == {
+        "checked": len(report.checked),
+        "errors": 0,
+        "warnings": 0,
+        "skipped": len(report.skipped),
+    }
+    assert [list(check) for check in doc["checked"]] == [CHECK_FIELDS] * len(report.checked)
+    assert [check["id"] for check in doc["checked"]] == report.checked_ids
+    assert {check["status"] for check in doc["checked"]} == {"ok"}
+    unique = next(check for check in doc["checked"] if check["id"] == "INV-1")
+    assert unique == {"id": "INV-1", "invariant": "INV-1", "name": "unique_ids", "status": "ok"}
+    exact = next(check for check in doc["checked"] if check["id"] == "INV-11-exact")
+    assert (exact["invariant"], exact["name"]) == ("INV-11 exact", "closure_exact")
+    assert doc["attributes"] == {
+        "eligible": report.attribute_eligible,
+        "checked": report.attribute_checked,
+    }
+    assert doc["violations"] == []
+    assert report.to_dict() == doc
+
+
+def test_the_json_document_carries_every_violation(db):
+    # Delete a CDS but keep its edges and attribute rows: INV-6 (a warning)
+    # and INV-15 (an error), as the CLI tests do.
+    db.conn.execute("DELETE FROM segments WHERE feature_id = 'cds1'")
+    db.conn.execute("DELETE FROM features WHERE id = 'cds1'")
+    report = validate_db(db)
+    doc = report.to_dict()
+    assert doc["ok"] is False and doc["passed"] is False
+    assert doc["database"] is None, "an in-memory database has no path"
+    by_id = {v["id"]: v for v in doc["violations"]}
+    assert {"INV-6", "INV-15"} <= set(by_id)
+    for violation in doc["violations"]:
+        assert list(violation) == VIOLATION_FIELDS
+        source = next(v for v in report.violations if v.invariant == violation["invariant"])
+        assert violation["count"] == source.count
+        assert len(violation["examples"]) == len(source.examples) <= 5
+        assert all(isinstance(example, list) for example in violation["examples"])
+    assert by_id["INV-6"]["severity"] == "warning" and by_id["INV-15"]["severity"] == "error"
+    statuses = {check["id"]: check["status"] for check in doc["checked"]}
+    assert (statuses["INV-6"], statuses["INV-15"], statuses["INV-1"]) == ("warning", "error", "ok")
+    assert json.loads(report.to_json()) == doc
+
+
+def test_strict_decides_passed_and_leaves_ok_alone(db):
+    db.conn.execute("INSERT INTO edges VALUES ('ghost', 'cds1')")
+    db.conn.execute("INSERT INTO closure VALUES ('ghost', 'cds1', 1)")
+    report = validate_db(db)
+    assert report.ok and report.warnings and not report.errors
+    lenient, strict = report.to_dict(), report.to_dict(strict=True)
+    assert (lenient["strict"], lenient["ok"], lenient["passed"]) == (False, True, True)
+    assert (strict["strict"], strict["ok"], strict["passed"]) == (True, True, False)
+
+
+def test_skipped_checks_are_structured(tmp_path):
+    import gzip
+    import shutil
+
+    from gffbase import FeatureDB
+
+    path = tmp_path / "v1.duckdb"
+    v1 = Path(__file__).parent / "data" / "v1" / "schema_v1.duckdb.gz"
+    with gzip.open(v1, "rb") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    doc = validate_db(FeatureDB(str(path), read_only=True), level="full").to_dict()
+    assert doc["skipped"], "a v1 file skips the checks that need segments"
+    assert all(list(entry) == SKIP_FIELDS for entry in doc["skipped"])
+    reparse = next(entry for entry in doc["skipped"] if entry["id"] == "INV-12")
+    assert reparse["name"] == "attributes_reparse"
+    assert "segments" in reparse["reason"]
+    assert doc["summary"]["skipped"] == len(doc["skipped"])
+
+
+def test_values_json_has_no_type_for_become_strings():
+    import datetime
+    import decimal
+
+    examples = (
+        ("id1", 3, None, True, 2.5),
+        (b"\x00\xff", float("nan"), float("inf"), decimal.Decimal("1.5")),
+        (datetime.date(2026, 12, 15), [1, (2, 3)], {"k": b"\x01"}),
+    )
+    report = ValidationReport(
+        level="fast",
+        checked=["INV-1 (unique_ids)"],
+        checked_ids=["INV-1"],
+        violations=[Violation("INV-1", "unique_ids", ERROR, 9, "duplicate feature id", examples)],
+        skipped=["something that does not follow the label format"],
+    )
+    doc = json.loads(report.to_json())
+    assert doc["violations"][0]["examples"] == [
+        ["id1", 3, None, True, 2.5],
+        ["00ff", "nan", "inf", "1.5"],
+        ["2026-12-15", [1, [2, 3]], {"k": "01"}],
+    ]
+    assert doc["skipped"] == [
+        {
+            "id": None,
+            "invariant": None,
+            "name": None,
+            "reason": "something that does not follow the label format",
+        }
+    ]
+    assert doc["checked"] == [
+        {"id": "INV-1", "invariant": "INV-1", "name": "unique_ids", "status": "error"}
+    ]
+
+
+def test_the_documented_fields_are_the_document_s_fields():
+    """The CLI page's field table is the schema's documentation; it must list
+    exactly the fields the document has, in order."""
+    page = (Path(__file__).parent.parent / "docs/source/content/cli.rst").read_text()
+    section = page.split(".. _cli--validate-json:", 1)[1].split(".. _cli--", 1)[0]
+    documented = re.findall(r"^   \* - ``(\w+)``$", section, re.M)
+    assert documented == DOCUMENT_FIELDS
+
+
+@pytest.mark.parametrize("sample", [-1, 1.5, "10"])
+def test_a_sample_that_is_not_a_count_is_refused(sample):
+    db = create_db("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n", ":memory:", from_string=True)
+    with pytest.raises(ValueError, match="sample must be a non-negative integer or None"):
+        validate_db(db, level="full", sample=sample)
+
+
+def _chain_db():
+    return create_db(
+        "chr1\ts\tgene\t1\t900\t.\t+\t.\tID=g1\n"
+        "chr1\ts\tmRNA\t1\t900\t.\t+\t.\tID=t1;Parent=g1\n"
+        "chr1\ts\texon\t1\t90\t.\t+\t.\tID=e1;Parent=t1\n",
+        ":memory:",
+        from_string=True,
+    )
+
+
+def test_without_a_recorded_depth_the_closure_is_checked_as_deep_as_it_goes():
+    """A database from before `max_depth` was recorded: INV-11 recomputes
+    the closure as deep as the stored one goes, and finds it right."""
+    db = _chain_db()
+    db.conn.execute("DELETE FROM meta WHERE key = 'max_depth'")
+    report = validate_db(db, level="full", sample=None)
+    assert report.ok, report.errors
+    assert any(c.startswith("INV-11 ") for c in report.checked)
+
+
+def test_a_check_that_cannot_run_is_a_violation_not_an_exception():
+    db = _chain_db()
+    db.conn.execute("UPDATE meta SET value = 'deep' WHERE key = 'max_depth'")
+    report = validate_db(db, level="full", sample=None)
+    (failed,) = [v for v in report.violations if v.detail.startswith("check could not run")]
+    assert failed.invariant.startswith("INV-11")
+    assert "invalid literal for int()" in failed.detail
+
+
+def test_a_fast_check_that_cannot_run_is_a_violation_too():
+    """A table a check reads is gone: the report says so for each such check
+    and runs the others."""
+    db = _chain_db()
+    db.conn.execute("DROP TABLE edges")
+    report = validate_db(db)
+    failed = [v for v in report.violations if v.detail.startswith("check could not run")]
+    assert failed
+    assert all("edges" in v.detail for v in failed)
+    assert report.checked

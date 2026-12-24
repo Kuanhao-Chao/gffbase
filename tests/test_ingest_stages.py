@@ -111,6 +111,26 @@ def test_a_file_ingest_runs_under_the_budget_and_hands_back_duckdbs_limit(tmp_pa
     assert _limit(con) == pytest.approx(default, rel=0.01)
 
 
+def test_release_hands_back_a_limit_duckdb_applies(tmp_path, monkeypatch):
+    """DuckDB 1.x's `RESET memory_limit` reports the default but leaves the
+    last limit in force, so what ran after `release` -- validation, the
+    stats, the checkpoint at close -- ran at the budget's limit. GENCODE's
+    INV-15a took 21 s rather than 1 under DuckDB 1.5.5."""
+    import duckdb
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "INGEST_MEMORY_LIMIT", 32 * 2**20)
+    dbfn = str(tmp_path / "r.duckdb")
+    con = duckdb.connect(dbfn)
+    budget = ingest._MemoryBudget(con, dbfn, None)
+    assert budget.active
+    con.execute("SELECT 1").fetchone()
+    budget.release()
+    # One aggregate state of 80 MB, which cannot spill: it needs the limit
+    # DuckDB reports, not the 32 MiB the budget held.
+    assert con.execute("SELECT len(list(range)) FROM range(10000000)").fetchone() == (10_000_000,)
+
+
 @pytest.mark.parametrize("case", ["in_memory", "caller_chose"])
 def test_the_budget_stays_out_of_the_way(case, tmp_path, monkeypatch):
     import duckdb
@@ -336,6 +356,151 @@ def test_a_fatal_error_after_a_recovered_shortage_is_left_alone(tmp_path, later)
     assert info.value is disk_full
 
 
+def test_free_space_is_unknown_when_no_part_of_the_path_exists(monkeypatch):
+    """A temp directory on a drive that does not exist (Windows) leaves no
+    directory to measure; the error then says "unknown free space"."""
+    import os
+
+    from gffbase.ingest import _free_space
+
+    monkeypatch.setattr(os.path, "isdir", lambda path: False)
+    assert _free_space(os.path.join("no", "such", "place")) is None
+
+
+def test_running_out_with_spilling_off_says_so(tmp_path):
+    """With `temp_directory` empty DuckDB cannot spill at all, and the error
+    has to say that -- not name a directory and a disk that do not exist."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    settings = {**_settings(tmp_path), "temp_directory": ""}
+    budget = _MemoryBudget(_FakeConnection(settings, {}), str(tmp_path / "b.duckdb"), None)
+    budget.limit = budget.ceiling
+
+    def step():
+        raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+
+    with pytest.raises(duckdb.OutOfMemoryException) as info:
+        budget.run(step)
+    message = str(info.value)
+    assert "Spilling to disk is off (temp_directory is empty)" in message
+    assert "spills to" not in message
+    assert "pragmas={'temp_directory'" in message and "pragmas={'memory_limit'" in message
+
+
+def test_without_a_budget_running_out_is_duckdbs_own_error(tmp_path):
+    """An in-memory database, or a caller's own `memory_limit`, leaves the
+    budget inactive: a step that runs out is not retried, and the caller gets
+    DuckDB's exception itself, since there is no gffbase limit to explain."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    budget = _MemoryBudget(_FakeConnection(_settings(tmp_path), {}), ":memory:", None)
+    assert not budget.active
+    first = duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+    calls = []
+
+    def step():
+        calls.append(1)
+        raise first
+
+    with pytest.raises(duckdb.OutOfMemoryException) as info:
+        budget.run(step)
+    assert info.value is first
+    assert calls == [1]
+
+
+def test_a_commit_that_runs_out_is_retried_and_any_other_is_not(tmp_path):
+    """DuckDB reports running out while committing as a TransactionException
+    that says so; the budget treats it as running out. Any other
+    TransactionException -- a write conflict, say -- is no reason to retry."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    budget = _MemoryBudget(
+        _FakeConnection(_settings(tmp_path), {}), str(tmp_path / "b.duckdb"), None
+    )
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.TransactionException(
+                "TransactionContext Error: Failed to commit: Out of Memory Error: could not allocate"
+            )
+        return "done"
+
+    assert budget.run(short_once) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+
+    conflict = duckdb.TransactionException("TransactionContext Error: Conflict on update!")
+
+    def conflicting():
+        raise conflict
+
+    with pytest.raises(duckdb.TransactionException) as info:
+        budget.run(conflicting)
+    assert info.value is conflict
+
+
+def test_a_stage_that_fails_for_another_reason_is_rolled_back_and_raised(tmp_path):
+    """A stage runs in a transaction. When it fails for a reason other than
+    memory, the transaction is rolled back -- leaving nothing half-done for
+    the caller's own error handling -- and the error is the stage's own."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    conflict = duckdb.TransactionException("TransactionContext Error: Conflict on update!")
+    state = {"rows": 1}
+
+    def step():
+        state["rows"] = 2
+        raise conflict
+
+    with pytest.raises(duckdb.TransactionException) as info:
+        budget.stage(step, state)
+    assert info.value is conflict
+    assert con.seen.get("ROLLBACK") == 1
+    assert con.seen.get("COMMIT") is None
+
+
+def test_a_fatal_error_inside_a_stage_after_running_out_is_reported_as_running_out(tmp_path):
+    """The step itself, or the SET that raises the limit for its retry, can be
+    what meets an invalidated database. Either way the error has to name the
+    shortage that caused it."""
+    import duckdb
+    from gffbase.ingest import _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path), {("SET memory_limit", 2): duckdb.FatalException(INVALIDATED)}
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    first = duckdb.OutOfMemoryException("Out of Memory Error: failed to offload data block")
+
+    def step():
+        raise first
+
+    with pytest.raises(duckdb.OutOfMemoryException, match="invalidated the database") as info:
+        budget.run(step)
+    assert info.value.__cause__ is first
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    calls = []
+
+    def short_then_fatal():
+        calls.append(1)
+        if len(calls) == 1:
+            raise first
+        raise duckdb.FatalException(INVALIDATED)
+
+    with pytest.raises(duckdb.OutOfMemoryException, match="invalidated the database") as info:
+        budget.stage(short_then_fatal, {})
+    assert info.value.__cause__ is first
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -468,3 +633,26 @@ def test_a_fatal_error_building_the_rtree_is_not_a_reason_to_go_without(tmp_path
     with pytest.raises(duckdb.FatalException):
         _finalize_rtree(Invalidated())
     assert _finalize_rtree(NoSpatial()) is False
+
+
+def test_strict_validation_runs_with_duckdbs_own_limit(tmp_path, monkeypatch):
+    """Validation only reads, so the budget has nothing to protect there --
+    and under 512 MiB its checks spilled: GENCODE's took 33 s rather than 5,
+    and INV-6 could not run at all. It used to inherit the limit fusion had
+    raised to 4 GiB; fusion no longer needs to raise it."""
+    import duckdb
+    from gffbase import ingest, validate
+
+    seen = []
+    real = validate.validate_db
+
+    def spy(con, *args, **kwargs):
+        seen.append(_limit(con))
+        return real(con, *args, **kwargs)
+
+    monkeypatch.setattr(validate, "validate_db", spy)
+    path = tmp_path / "v.gff3"
+    path.write_text(GFF3)
+    from_file(str(path), str(tmp_path / "v.duckdb"), options=IngestOptions(mode="strict"))
+    assert seen == [pytest.approx(_limit(duckdb.connect()), rel=0.01)]
+    assert seen[0] > ingest.INGEST_MEMORY_LIMIT

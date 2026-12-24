@@ -29,6 +29,7 @@ import re
 import stat
 import sys
 import tarfile
+import tomllib
 import zipfile
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
@@ -42,11 +43,6 @@ from packaging.specifiers import SpecifierSet
 from packaging.tags import Tag, parse_tag
 from packaging.utils import canonicalize_name, parse_sdist_filename, parse_wheel_filename
 from packaging.version import InvalidVersion, Version
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - Python 3.10 only
-    import tomli as tomllib  # type: ignore[no-redef]
 
 MANIFEST_SCHEMA = "gffbase-release-artifact-manifest-v1"
 SDIST_TARGET = "sdist"
@@ -134,8 +130,8 @@ def _validate_distribution_metadata(data: bytes, *, expected_version: str, conte
     if version != expected_version:
         _error(f"{context} Version must be {expected_version!r}, found {version!r}")
     requires_python = _single_header(message, "Requires-Python", context=context)
-    if requires_python != ">=3.10":
-        _error(f"{context} Requires-Python must be '>=3.10', found {requires_python!r}")
+    if requires_python != ">=3.11":
+        _error(f"{context} Requires-Python must be '>=3.11', found {requires_python!r}")
 
     requirements: dict[str, list[Requirement]] = {}
     for raw in message.get_all("Requires-Dist", failobj=[]):
@@ -180,8 +176,8 @@ def _wheel_identity(path: Path, expected_version: str) -> tuple[str, frozenset[T
         _error(f"unexpected package file {path.name!r}: expected gffbase {expected_version} wheel")
     if not tags:
         _error(f"wheel {path.name!r} has no compatibility tags")
-    if any(tag.interpreter != "cp310" or tag.abi != "abi3" for tag in tags):
-        _error(f"wheel {path.name!r} must use only cp310-abi3 tags")
+    if any(tag.interpreter != "cp311" or tag.abi != "abi3" for tag in tags):
+        _error(f"wheel {path.name!r} must use only cp311-abi3 tags")
     targets = {_target_for_platform(tag.platform) for tag in tags}
     if len(targets) != 1:
         _error(f"wheel {path.name!r} spans multiple release targets: {sorted(targets)}")
@@ -435,7 +431,7 @@ def _inspect_sdist(path: Path, expected_version: str) -> ArtifactRecord:
     if (project_name, project_version, requires_python) != (
         "gffbase",
         expected_version,
-        ">=3.10",
+        ">=3.11",
     ):
         _error("sdist pyproject.toml project identity does not match the release")
 

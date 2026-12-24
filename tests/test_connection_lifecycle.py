@@ -39,7 +39,13 @@ from pathlib import Path
 
 import duckdb
 import pytest
-from gffbase import ClosedDatabaseError, FeatureDB, ReadOnlyError, create_db
+from gffbase import (
+    ClosedDatabaseError,
+    FeatureDB,
+    ReadOnlyError,
+    SchemaVersionError,
+    create_db,
+)
 
 SRC = """##gff-version 3
 chr1\trs\tgene\t1\t1000\t.\t+\t.\tID=g
@@ -106,6 +112,41 @@ def test_close_releases_the_cross_process_file_lock(dbpath):
 
     rc, err = _try_open_in_a_subprocess(dbpath)
     assert rc == 0, f"close() did not release the lock: {err}"
+
+
+def test_a_database_that_is_refused_is_not_kept_open(dbpath):
+    """The exception's traceback keeps the half-made handle alive, for as long
+    as a notebook shows it. Its connection stayed open with it, so the file
+    stayed locked and the fix the message asks for could not be run."""
+    con = duckdb.connect(str(dbpath))
+    con.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    con.close()
+
+    with pytest.raises(SchemaVersionError) as caught:
+        FeatureDB(dbpath)
+
+    # DuckDB shares one instance per file in a process, and refuses a second
+    # connection with another configuration while the first is open.
+    duckdb.connect(str(dbpath), read_only=True).close()
+    assert caught.value.__traceback__ is not None, "the handle must still be reachable"
+
+
+@pytest.mark.parametrize("threads", ["many", "0"], ids=["not a number", "refused by DuckDB"])
+def test_a_bad_thread_count_leaves_the_database_closed(dbpath, monkeypatch, threads):
+    monkeypatch.setenv("GFFBASE_THREADS", threads)
+    with pytest.raises((ValueError, duckdb.Error)) as caught:
+        FeatureDB(dbpath)
+    duckdb.connect(str(dbpath), read_only=True).close()
+    assert caught.value.__traceback__ is not None
+
+
+def test_a_refused_connection_stays_open_for_the_caller(dbpath):
+    con = duckdb.connect(str(dbpath))
+    con.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    with pytest.raises(SchemaVersionError):
+        FeatureDB(con)
+    assert con.execute("SELECT 1").fetchall() == [(1,)]
+    con.close()
 
 
 @pytest.mark.parametrize(
@@ -366,3 +407,27 @@ def test_a_nul_byte_in_the_path_is_refused_before_anything_is_created(tmp_path, 
     # The truncated path must not exist -- that is the actual vulnerability.
     assert not (tmp_path / "a").exists()
     assert list(tmp_path.glob("*.duckdb")) == []
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_a_missing_database_is_an_error_and_leaves_no_file(tmp_path, read_only):
+    """DuckDB creates a database on connect, so a mistyped path used to become
+    an empty database plus a `CatalogException` from the first query. Opening
+    a path that does not exist raises `FileNotFoundError` saying how to build
+    one, and leaves nothing on disk: not the file, not its `.wal`."""
+    missing = tmp_path / "typo.duckdb"
+    with pytest.raises(FileNotFoundError, match="no such database") as info:
+        FeatureDB(str(missing), read_only=read_only)
+    assert "create_db" in str(info.value)
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def test_an_open_error_that_is_not_about_the_format_is_duckdbs_own(tmp_path):
+    """Only a file from a newer DuckDB is explained as a SchemaVersionError;
+    any other failure to open is passed on as DuckDB raised it."""
+    from gffbase._dbutil import connect
+    from gffbase.exceptions import SchemaVersionError
+
+    with pytest.raises(duckdb.IOException, match="Cannot open file") as info:
+        connect(str(tmp_path / "missing" / "x.duckdb"))
+    assert not isinstance(info.value, SchemaVersionError)

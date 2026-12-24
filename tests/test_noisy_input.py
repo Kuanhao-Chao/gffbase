@@ -361,6 +361,19 @@ def test_augustus_bare_ids_name_their_rows():
     assert db["g1"].attributes["gene_id"] == ["g1"]
 
 
+def test_a_bare_id_row_with_more_in_column_9_is_left_as_written():
+    """The bare-id reading applies only when column 9 is the id alone, with at
+    most a trailing `;`. Here a space comes before the `;`: the row keeps
+    what it says and an id of its own, and the gene inferred from the exon
+    stands beside it."""
+    db = _db(
+        "chr1\ts\tgene\t1\t500\t.\t+\t.\tgene1 ;\n"
+        'chr1\ts\texon\t1\t100\t.\t+\t.\tgene_id "gene1"; transcript_id "t1";\n'
+    )
+    assert dict(db["gene_1"].attributes) == {"gene1": []}
+    assert [c.id for c in db.children("gene1", level=1)] == ["t1"]
+
+
 def test_inferred_parents_carry_their_attributes():
     """Synthesis left column 9 empty, so an inferred gene read back with no
     attributes and was written out without its gene_id."""

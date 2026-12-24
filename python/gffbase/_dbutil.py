@@ -242,16 +242,26 @@ _RESOURCE_IN_USE: tuple[type[Exception], ...] = tuple(
 )
 
 
-def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
+def register(
+    con: duckdb.DuckDBPyConnection, name: str, data, *, replace_unread: bool = False
+) -> None:
     """`con.register(name, data)`, with DuckDB 2's open-result refusal explained.
 
     gffbase reads every result it starts to its end, so when DuckDB 2 refuses
     this, the open result is the caller's -- in practice a `FeatureDB.execute()`
     result that was only partly read. DuckDB's own message cannot say that.
+
+    With `replace_unread`, that result is replaced instead, as the next query
+    would replace it: for a call that stages data before its first query, so
+    that it treats an unread result as a call starting with a query does.
     """
     try:
         con.register(name, data)
     except _RESOURCE_IN_USE as exc:
+        if replace_unread:
+            fetch_all(con, "SELECT 1")
+            con.register(name, data)
+            return
         raise type(exc)(
             f"gffbase could not stage {name!r}: the connection still holds an "
             "unfinished result from an earlier execute() -- usually a "
@@ -262,6 +272,59 @@ def register(con: duckdb.DuckDBPyConnection, name: str, data) -> None:
         ) from exc
 
 
+#: Confines a query on DuckDB's catalog functions -- `duckdb_tables()`,
+#: `duckdb_indexes()`, `duckdb_columns()` -- to the database and schema an
+#: unqualified table name resolves to. A connection a caller hands gffbase may
+#: have other databases attached, a second gffbase database among them, and a
+#: lookup by table name alone answers for every one of them at once.
+CATALOG_SCOPE = "database_name = current_database() AND schema_name = current_schema()"
+
+
+#: The storage format of a database file gffbase creates under DuckDB 2: the
+#: newest one DuckDB 1.4.1, the oldest DuckDB gffbase supports, can read. Left
+#: to itself DuckDB 2 writes its own format, which no 1.x release opens; under
+#: 1.x, DuckDB's default is already readable by every supported DuckDB, so it
+#: is left alone there. On MANE this format answered identically on 1.4.1,
+#: 1.5.5 and 2.0.1, as fast as DuckDB 2's own, in a file 6% larger.
+PORTABLE_STORAGE_VERSION = "v1.4.0"
+
+#: The DuckDB setting that picks a new file's storage format. DuckDB reads it
+#: only while creating a file -- set any later, it changes nothing about the
+#: file -- so `create` passes it when connecting.
+STORAGE_SETTING = "storage_compatibility_version"
+
+
+def storage_version_for(path: str, settings: dict | None = None) -> str | None:
+    """The `storage_compatibility_version` a new database at `path` gets.
+
+    The one in `settings` (`create_db(pragmas=...)`) if there is one;
+    otherwise `PORTABLE_STORAGE_VERSION` under DuckDB 2, and ``None`` -- DuckDB's
+    own default -- under 1.x or for an in-memory database, which has no file.
+    """
+    if path == ":memory:":
+        return None
+    for key, value in (settings or {}).items():
+        if str(key).lower() == STORAGE_SETTING:
+            return str(value)
+    if int(duckdb.__version__.split(".")[0]) >= 2:
+        return PORTABLE_STORAGE_VERSION
+    return None
+
+
+def create(path: str, settings: dict | None = None) -> duckdb.DuckDBPyConnection:
+    """Connect to the database file about to be created at `path`, or to an
+    in-memory database, in the storage format `storage_version_for` picks.
+
+    DuckDB keeps a file's format when it later writes to it, so a file built
+    portable stays portable through `update()`, `gffbase migrate` and
+    coalescing under DuckDB 2.
+    """
+    version = storage_version_for(path, settings)
+    if version is None:
+        return duckdb.connect(path)
+    return duckdb.connect(path, config={STORAGE_SETTING: version})
+
+
 #: What DuckDB says when a database file is in a newer storage format than it
 #: can read (1.4 through 2.0 all use this wording).
 _NEWER_STORAGE = "Trying to read a database file with version number"
@@ -270,8 +333,8 @@ _NEWER_STORAGE = "Trying to read a database file with version number"
 def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """Open the database file at `path`.
 
-    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x and
-    opened under 1.x, which is all Python 3.10 can install -- fails in DuckDB
+    A file a newer DuckDB wrote -- in practice, one built under DuckDB 2.x in
+    its own storage format and opened under 1.x -- fails in DuckDB
     with "version number 999, but we can only read versions between 64 and
     68". That is raised here as a `SchemaVersionError` that says what happened
     and what to do.
@@ -285,11 +348,76 @@ def connect(path: str, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
 
         raise SchemaVersionError(
             f"{path} was written by a newer DuckDB than the installed {duckdb.__version__} "
-            "can read -- a database built under DuckDB 2.x cannot be opened by DuckDB 1.x. "
-            "Upgrade DuckDB here (pip install --upgrade 'duckdb>=2.0.1'; DuckDB 2 needs "
-            "Python 3.11 or later), or rebuild the database from its annotation file "
-            "under this DuckDB."
+            "can read -- in practice, by DuckDB 2 in its own storage format, which "
+            "DuckDB 1.x cannot open. Upgrade DuckDB here (pip install --upgrade "
+            "'duckdb>=2.0.1'), or rebuild the database from its annotation file: "
+            "GFFBase builds files every supported DuckDB can open, under DuckDB 2 too, "
+            "unless create_db(pragmas={'storage_compatibility_version': ...}) asks for "
+            "another format."
         ) from exc
+
+
+def refuse_sqlite(con: duckdb.DuckDBPyConnection, name: str) -> None:
+    """Raise `SchemaVersionError` when `con`'s database is a SQLite file.
+
+    DuckDB opens one through its sqlite extension, and gffutils' tables include
+    a `features` and a `meta`, so to every check after this one a gffutils
+    database looks like a gffbase database from before versions were recorded:
+    one to upgrade in place. Call it before anything that may write.
+    """
+    kind = scalar_or(
+        con,
+        "SELECT type FROM duckdb_databases() WHERE database_name = current_database()",
+        None,
+    )
+    if kind != "sqlite":
+        return
+    from gffbase.exceptions import SchemaVersionError
+
+    raise SchemaVersionError(
+        f"{name} is a SQLite database, such as gffutils writes, and gffbase opens only "
+        "its own DuckDB files. Nothing in it was changed. Build a gffbase database from "
+        "the annotation file it came from: create_db(source, dbfn)."
+    )
+
+
+def refuse_foreign(con: duckdb.DuckDBPyConnection, name: str, *, finished: bool = True) -> None:
+    """Raise `SchemaVersionError` when `con`'s database is not a gffbase one, or
+    is one that was never finished. For a database that records no version.
+
+    Without this, a mistyped file name fails on whichever query runs first:
+    `Table with name directives does not exist!`.
+
+    Unfinished means the tables are there and `features` and `meta` are both
+    empty, which is what a failed ingest used to leave on disk: writing `meta`
+    is the last step of a build. ``finished=False`` allows it, for a connection
+    whose owner may still be filling the tables.
+    """
+    from gffbase.exceptions import SchemaVersionError
+
+    # All of them: a file from another program may well have a `features` table.
+    expected = ("features", "attributes", "edges", "meta")
+    found = scalar(
+        con,
+        "SELECT COUNT(*) FROM information_schema.tables "
+        f"WHERE table_name IN {expected} "
+        "AND table_catalog = current_database() AND table_schema = current_schema()",
+    )
+    if found < len(expected):
+        raise SchemaVersionError(
+            f"{name} is not a gffbase database: it is missing the expected "
+            "tables. If you meant to create one, use create_db(source, dbfn)."
+        )
+    if not finished:
+        return
+    if scalar(con, "SELECT COUNT(*) FROM meta") or scalar(con, "SELECT COUNT(*) FROM features"):
+        return
+    raise SchemaVersionError(
+        f"{name} has gffbase tables but no metadata at all, so it is an "
+        "incomplete database -- an ingest that failed part-way, or a file "
+        "truncated afterwards. Rebuild it with create_db(); opening it would "
+        "silently hand back an empty database that reports itself as current."
+    )
 
 
 #: DuckDB releases gffbase must not be used with, and why.
@@ -363,8 +491,8 @@ def apply_settings(con: duckdb.DuckDBPyConnection, settings: dict) -> None:
         con.execute(f"SET {name} = {_sql_literal(value)}")
 
 
-def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
-    """True if `con` is inside an explicit transaction.
+def transaction_id(con: duckdb.DuckDBPyConnection) -> int | None:
+    """The id of the explicit transaction `con` is inside, or None.
 
     DuckDB exposes no such flag, and probing with `BEGIN` is not an option: a
     failed statement inside a transaction aborts it, so the probe would
@@ -375,4 +503,11 @@ def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
     """
     first = fetch_one(con, "SELECT txid_current()")
     second = fetch_one(con, "SELECT txid_current()")
-    return first is not None and second is not None and first[0] == second[0]
+    if first is None or second is None or first[0] != second[0]:
+        return None
+    return int(first[0])
+
+
+def in_transaction(con: duckdb.DuckDBPyConnection) -> bool:
+    """True if `con` is inside an explicit transaction."""
+    return transaction_id(con) is not None

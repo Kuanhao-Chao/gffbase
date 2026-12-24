@@ -24,7 +24,6 @@ same set of feature counts, and reports per-engine wall + percentile latency.
 from __future__ import annotations
 
 import argparse
-import random
 import statistics
 import sys
 import time
@@ -33,37 +32,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import duckdb
-
 from benchmarks.common import (
     GFFBASE_DB,
     LEGACY_DB,
     configure_duckdb_connection,
     pretty_seconds,
+    sample_regions,
     write_results,
 )
-
-
-def sample_regions(n: int, seed: int = 20260501, *, threads: int = 1) -> list[tuple[str, int, int]]:
-    """Sample regions grounded in the gffbase DuckDB feature spans so we never
-    query off the end of a chromosome."""
-    con = duckdb.connect(str(GFFBASE_DB), read_only=True)
-    configure_duckdb_connection(con, threads)
-    rows = con.execute("""
-        SELECT seqid, MIN(start) AS lo, MAX("end") AS hi
-        FROM features GROUP BY seqid HAVING COUNT(*) > 50
-    """).fetchall()
-    con.close()
-    rng = random.Random(seed)
-    out = []
-    while len(out) < n:
-        seqid, lo, hi = rng.choice(rows)
-        if hi - lo < 5_000:
-            continue
-        rstart = rng.randint(lo, hi - 5_000)
-        rend = rstart + rng.randint(1_000, 5_000)
-        out.append((seqid, rstart, rend))
-    return out
 
 
 def run_gffbase(regions, *, force_btree: bool, threads: int = 1):
@@ -129,7 +105,7 @@ def main():
         ap.error("--threads must be >= 1")
 
     print(f"[spatial] sampling {args.n_queries} random regions…", flush=True)
-    regions = sample_regions(args.n_queries, threads=args.threads)
+    regions = sample_regions(GFFBASE_DB, args.n_queries, threads=args.threads)
     print(f"  sampled {len(regions)} regions", flush=True)
 
     print("[spatial] gffbase R-tree path…", flush=True)

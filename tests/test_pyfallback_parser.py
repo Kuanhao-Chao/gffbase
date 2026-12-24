@@ -48,7 +48,7 @@ DATA = Path(__file__).parent / "data"
 
 def write(tmp_path: Path, text: str, name: str = "in.gff3") -> str:
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return str(path)
 
 
@@ -576,3 +576,160 @@ def test_valid_multibyte_utf8_is_kept(tmp_path):
     for engine in _engines():
         feature = list(parse_gff(str(path), engine=engine))[0]
         assert feature.attributes_dict() == {"ID": ["café"], "Name": ["Ωmega"]}, engine
+
+
+# A bad line past the peek: the streaming loop's own error handling
+# ---------------------------------------------------------------------------
+
+LATE = {
+    "invalid utf-8": b"chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=\xff\n",
+    "embedded NUL": b"chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=a\x00b\n",
+    "spec violation": b"chr1\tsrc\tCDS\t1\t9\t.\t+\t.\tID=c1\n",
+}
+
+
+def _outcome(path: str, engine: str, strict: bool):
+    try:
+        it = parse_gff(path, engine=engine, validation="ncbi", strict=strict)
+        n = len(list(it))
+    except GFFFormatError as exc:
+        return ("raised", exc.line_no, exc.kind)
+    return ("read", n, [(w["line_no"], w["kind"]) for w in it.warnings])
+
+
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "lenient"])
+@pytest.mark.parametrize("name", sorted(LATE))
+def test_a_bad_line_past_the_peek_is_reported_alike(tmp_path, name, strict):
+    """Raised with its line number when strict, demoted to a warning and
+    skipped when not, by the fallback as by the Rust parser."""
+    from gffbase.parser import native_available
+
+    path = tmp_path / "late.gff3"
+    path.write_bytes(big().encode() + LATE[name])
+    expected = _outcome(str(path), "python", strict)
+    if strict:
+        assert expected[:2] == ("raised", 42)
+    else:
+        assert expected[0] == "read" and expected[1] == 40 and expected[2][0][0] == 42
+    if native_available():
+        assert _outcome(str(path), "rust", strict) == expected
+
+
+def _noisy_lines(n: int) -> bytes:
+    """Lines that compress poorly, so a cut lands where the test wants it."""
+    import random
+
+    rng = random.Random(0)
+    return "".join(
+        f"chr1\tsrc\texon\t{i}\t{i + 5}\t.\t+\t.\tID=e{i};Note={rng.getrandbits(1200):0300x}\n"
+        for i in range(1, n + 1)
+    ).encode()
+
+
+def _cut(data: bytes, keep_plain: int) -> bytes:
+    """The shortest prefix of gzip `data` that inflates to `keep_plain` bytes."""
+    import zlib
+
+    for size in range(64, len(data), 16):
+        inflated = zlib.decompressobj(wbits=31).decompress(data[:size])
+        if len(inflated) >= keep_plain:
+            return data[:size]
+    raise AssertionError("could not cut the stream short enough")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["cut in the peek", "cut past the peek", "cut before any line", "corrupt from the start"],
+)
+def test_a_damaged_gzip_stops_both_engines_alike(tmp_path, damage):
+    """Truncated or corrupt: a ReadError at the same line from either engine,
+    strict or not, whether the damage is met while the dialect is sampled,
+    after it, or before the first line."""
+    from gffbase.parser import native_available
+
+    if damage == "cut in the peek":
+        data = _cut(gzip.compress(_noisy_lines(40)), 1500)  # about four lines
+    elif damage == "cut past the peek":
+        whole = gzip.compress(big(4000).encode())
+        data = whole[: len(whole) // 2]
+    elif damage == "cut before any line":
+        whole = gzip.compress(big(3).encode())
+        data = whole[: len(whole) // 2]
+    else:
+        corrupt = bytearray(gzip.compress(big(400).encode()))
+        for i in range(30, 60):
+            corrupt[i] ^= 0xFF
+        data = bytes(corrupt)
+    path = tmp_path / "damaged.gff3.gz"
+    path.write_bytes(data)
+    for strict in (True, False):
+        expected = _outcome(str(path), "python", strict)
+        assert expected[0] == "raised" and expected[2] == "ReadError", expected
+        if native_available():
+            assert _outcome(str(path), "rust", strict) == expected
+
+
+def test_both_engines_keep_the_line_number_out_of_message(tmp_path):
+    """`str(exc)` reads "line 3: ..." and `exc.message` the problem alone, in
+    an exception and in a warning, so `print(exc.line_no, exc.kind,
+    exc.message)` prints the same line whichever engine ran. The fallback
+    put the prefix in `message` too."""
+    from gffbase.parser import native_available
+
+    path = write(
+        tmp_path,
+        "##gff-version 3\n"
+        "chr1\tsrc\tgene\t1\t100\t.\t+\t.\tID=g1\n"
+        "chr1\tsrc\tCDS\t1\t50\t.\t+\t.\tID=c1;Parent=g1\n",
+    )
+
+    def seen(engine):
+        with pytest.raises(GFFFormatError) as caught:
+            list(parse_gff(path, engine=engine))
+        it = parse_gff(path, engine=engine, strict=False)
+        list(it)
+        return str(caught.value), caught.value.message, it.warnings[0]["message"]
+
+    detail = "CDS row missing required phase (must be 0, 1, or 2)"
+    assert seen("python") == (f"line 3: {detail}", detail, detail)
+    if native_available():
+        assert seen("rust") == (f"line 3: {detail}", detail, detail)
+
+
+QUOTED = (
+    "##gff-version 3\n"
+    "chr1\tsrc\tgene\t1\t9\t.\tx\t.\tID=a1\n"
+    'chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID="t1"\n'
+    "chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID =a3\n"
+    "chr1\tsrc\tgene x\t1\t9\t.\t+\t.\tID=a4\n"
+    'chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=a5;Note=a\\b"\u00e9"\n'
+    'chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=a6;Note="e\u0301"\n'
+    "chr1\tsrc\tgene\tx1\t9\t.\t+\t.\tID=a7\n"
+    "chr1\tsrc\tgene\t1\t9\t 1\t+\t.\tID=a8\n"
+    'chr1\tsrc\tgene\t1\t9\t.\t+\t.\tID=a9;Note="\x01\x7f"\n'
+)
+
+
+def test_both_engines_quote_a_value_in_a_message_alike(tmp_path):
+    """The offending text goes into a message quoted the way Rust's `{:?}`
+    quotes it: double quotes, `\\"` and `\\\\` escaped, a control character or
+    a combining mark as `\\u{...}`. The fallback used Python's `repr()`, so the
+    same line read `'ID '` there and `"ID "` from the Rust parser."""
+    from gffbase.parser import native_available
+
+    path = write(tmp_path, QUOTED)
+
+    def messages(engine):
+        it = parse_gff(path, engine=engine, validation="ncbi", strict=False)
+        list(it)
+        return [(w["line_no"], w["kind"], w["message"]) for w in it.warnings]
+
+    seen = messages("python")
+    assert len(seen) == 9
+    assert seen[1][2] == 'GFF3 attribute value contains an unescaped quote: "ID=\\"t1\\""'
+    assert seen[2][2] == 'attribute key is empty or contains a reserved character: "ID "'
+    assert seen[4][2].endswith(': "Note=a\\\\b\\"\u00e9\\""')
+    assert seen[5][2].endswith(': "Note=\\"e\\u{301}\\""')
+    assert seen[8][2].endswith(': "Note=\\"\\u{1}\\u{7f}\\""')
+    if native_available():
+        assert messages("rust") == seen

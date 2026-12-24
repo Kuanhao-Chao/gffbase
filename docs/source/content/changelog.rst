@@ -8,9 +8,292 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
+.. _changelog--040:
+
+`0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24
+----------------------------------------------------------------------------------------
+
+Fixes for writes, strict mode and databases gffbase didn't build, faster large
+batches, and support for Python 3.15. A write that fails or is rolled back now
+leaves the database and the open handle as they were. Python 3.10 is no longer
+supported. Databases need no migration.
+
+.. _changelog--040-added:
+
+Added
+~~~~~
+
+- **Machine-readable validation.** ``gffbase validate --format json`` prints the
+  report as one JSON document on stdout, schema ``gffbase.validation/1``. It
+  lists every invariant checked, with a stable id and its status; every check
+  skipped, with the reason; and every violation, with its severity, row count,
+  detail and up to five example rows. It also records the GFFBase and DuckDB
+  versions and whether the run passed, as the exit status reports it. Notes
+  and the summary line stay on stderr, and the exit status is unchanged.
+  ``ValidationReport.to_dict()`` and ``to_json()`` return the same document
+  from Python. See :ref:`cli--validate-json` for its fields.
+
+.. _changelog--040-changed:
+
+Changed
+~~~~~~~
+
+- **Database files built under DuckDB 2 open under DuckDB 1.x too.** Under
+  DuckDB 2, ``create_db`` now writes the file in DuckDB 1.4's storage format
+  (``v1.4.0``) rather than DuckDB 2's own, which no DuckDB 1.x opens. Every
+  supported DuckDB, 1.4.1 and later, opens it; on MANE it answered identically
+  under 1.4.1, 1.5.5 and 2.0.1, as fast as a file in DuckDB 2's format, and was
+  6% larger. ``pragmas={"storage_compatibility_version": ...}`` chooses another
+  format, ``"latest"`` for DuckDB 2's own, and is now applied while the file is
+  created, the only time DuckDB reads it; applied afterwards, as before, it
+  changed nothing. Under DuckDB 1.x the default is unchanged. The DuckDB
+  versions page shows how to copy an existing file in DuckDB 2's format into a
+  portable one.
+
+.. _changelog--040-performance:
+
+Performance
+~~~~~~~~~~~
+
+- **Large batches of** ``children_batched`` **and** ``parents_batched``. From 500
+  ids up under DuckDB 2, and 5,000 under DuckDB 1.x, the ids are staged as a
+  table DuckDB joins against, rather than written into the query as one
+  parameter each, which DuckDB tests against every row it scans. At 20,000 ids
+  on GENCODE, ``parents_batched`` takes 56 ms rather than 239 ms under DuckDB
+  2.0.1, and 67 ms rather than 156 ms under 1.5.5; ``children_batched`` takes
+  167 ms rather than 328 ms, and 347 ms rather than 436 ms. Below those sizes,
+  where a list is as fast or faster, nothing changes.
+- **Strict-mode ingest of files where many lines share an ID.** Strict mode
+  fuses the lines that share an ID into one multipart feature. On GENCODE v49's
+  GFF3, where every CDS and UTR line of a transcript shares one ID (304,468
+  such runs), that step takes 6.5 s rather than 208 s under DuckDB 1.5.5, and
+  5.1 s rather than 194 s under 2.0.1. The whole strict ingest takes 142 s
+  rather than 368 s, and 81 s rather than 289 s, with peak memory 3.1 GiB
+  rather than 4.1 and 4.6 GiB. The database is the same, row for row. Each
+  line's attribute rows are now written at load under the feature and segment
+  they keep after fusion, rather than re-pointed afterwards (38.5 M rows on
+  GENCODE). Fusion runs before the primary key on ``features.id`` is built,
+  since every row it changed also had to update that index. And the runs are
+  found with a query that fits in ingest's 512 MB starting budget, so the
+  budget is no longer raised and the step no longer redone after running out.
+
+.. _changelog--040-removed:
+
+Removed
+~~~~~~~
+
+- **Python 3.10.** GFFBase now needs Python 3.11 or later: 3.10 reached end of
+  life on 2026-10-01, and DuckDB 2 and PyArrow 26 already need 3.11. On 3.10,
+  pip keeps installing 0.3.x. The wheels are now tagged ``cp311-abi3``.
+
+.. _changelog--040-fixed:
+
+Fixed
+~~~~~
+
+- **Strict-mode ingest could fail with "Conflict on tuple deletion!".** When
+  lines that share an ID are fused, the attribute rows of segments that repeat
+  the first segment's are dropped. That was a DELETE inside a step the memory
+  budget retries with more memory if it runs out. A DELETE that runs out
+  partway is not undone by DuckDB's ROLLBACK (1.5.5 and 2.0.1): its rows stay
+  marked, and the retry failed. With fusion now starting at 512 MB, RefSeq
+  under DuckDB 1.5.5 did. The rows that stay are now copied into a fresh
+  table, in their order, which rolls back cleanly and needs less memory.
+
+- **The end of ingest ran at ingest's reduced memory limit (DuckDB 1.x).**
+  Ingest runs under a small memory budget and hands DuckDB's own limit back for
+  its last steps. Under DuckDB 1.x, ``RESET memory_limit`` reports the default
+  but leaves the lower limit in force, so the closing statistics and the
+  checkpoint when the file is closed ran at 512 MB, or whatever ingest had
+  raised it to. The limit is now set back explicitly, and strict mode's
+  validation, which used to run under the budget, now runs after it too.
+
+- **A connection with another database attached.** ``FeatureDB``,
+  ``migrate_v1_to_v2`` and ``validate_db`` accept a connection you opened, and
+  DuckDB's catalog covers every database attached to it. GFFBase looked tables,
+  columns and indexes up by name alone, so another database could answer for
+  yours: an empty database opened beside a GFFBase one failed with a
+  ``CatalogException`` instead of saying it is not a GFFBase database,
+  ``validate`` reported a ``bbox_matches`` violation on a database built
+  without an R-tree, migrating a v1 database failed partway, and ``region()``
+  could take the R-tree path on a database that had lost its index. Each
+  lookup now reads only the database the connection is using.
+
+- **Coalescing could record a fused run under an id it had just deleted.** A
+  run keeps the id of its first line. In a v1 database where a literal ``x_1``
+  comes before ``x``, which coalescing reads as one feature renamed, that id is
+  ``x_1``, but ``id_conflicts`` recorded ``x``, and ``gffbase validate``
+  reported it (INV-13). It now records the id the fused feature has.
+
+- ``bed12()`` **misplaced the thick span when given** ``thin_featuretype``. The
+  thick span is the exon bases no UTR covers. ``bed12()`` took the shortcut
+  gffutils documents: thickStart at the end of the first UTR row, thickEnd
+  before the start of the last. That is right only with one UTR row at each
+  end. A UTR on one side only gave an inverted span, and a UTR split across
+  exons, which a GTF writes as a row per exon, put it in the wrong place. On
+  MANE v1.5, read in strict mode so each UTR is one feature, 255 of the 19,051
+  transcripts with UTRs came out wrong. The thick span is now what the UTRs
+  leave uncovered, which is the CDS span for all 19,051. When they cover every
+  base there is no thick part, and both ends sit at chromStart, BED's
+  convention. The docstring also said a missing ``name_field`` falls back to the
+  feature id; it falls back to ``.``, as in gffutils.
+
+- **A write inside your own transaction could leave wrong answers after a
+  rollback.** ``update()`` joins a transaction you opened on ``db.conn``, and
+  ``delete()``, ``add_relations()`` and ``coalesce_multipart()`` run inside one. Each write refreshes what
+  the handle keeps in memory to route queries: the deepest closure level,
+  whether anything is multipart, the seqid bands. A rollback did not undo
+  that. After rolling back the delete of the last multipart feature, the
+  restored feature read as one segment and a query in its intron returned it;
+  after rolling back a delete that made the hierarchy shallower,
+  ``children(level=None)`` came back cut short. Answers a loop had prefetched
+  inside the transaction were reused after it, too. The handle now notices
+  that the transaction has ended and reads its state again.
+
+- **Deleting a fused feature broke every later** ``update()`` **in strict mode.**
+  ``delete()`` kept the record of how the feature's id was resolved
+  (``id_conflicts``, or ``duplicates`` for a renamed duplicate), naming a feature
+  that no longer existed. ``gffbase validate`` reported it (INV-13), and since a
+  strict database's ``update()`` validates before it commits, it refused every
+  update after that. ``delete()`` now removes those records with the feature.
+
+- **Two errors were damaged on the way out of a worker process.**
+  ``GFFFormatError``, raised for a line that breaks the format, could not be
+  pickled, so from a ``ProcessPoolExecutor`` worker it arrived as a
+  ``PicklingError``, without the line number. ``FeatureNotFoundError`` arrived with
+  its message doubled. Both now arrive as they were raised, and
+  ``help(gffbase.GFFFormatError)`` describes the class.
+
+- **Opening a gffutils database started an upgrade on it.** DuckDB can open
+  SQLite files, and gffutils' tables include a ``features`` and a ``meta``, so
+  ``FeatureDB("gffutils.db")`` and ``gffbase migrate`` took one for a gffbase
+  database of the first schema version and began upgrading it in place. The
+  upgrade failed and was rolled back, and the caller saw ``Referenced column
+  "seq" not found``. Both now say that the file is a SQLite database before
+  anything is written, and how to build a gffbase database instead.
+
+- ``gffbase migrate`` **on a path with no file created one.** DuckDB makes a
+  database when it connects, so a mistyped path left an empty file behind and
+  ended in a traceback about a missing table. ``migrate_v1_to_v2()`` and the
+  command now raise ``FileNotFoundError``. They also refuse a DuckDB file that
+  gffbase didn't write, and one whose ingest never finished, which used to come
+  out as a current database with no features. ``FeatureDB`` refuses a file that
+  has a ``features`` table but not gffbase's others, instead of failing on an
+  internal query. ``gffbase migrate --coalesce`` closes the database it opened.
+
+- **A database that** ``FeatureDB`` **refused to open stayed locked.** When
+  opening failed, on a newer schema version for example, the connection stayed
+  open for as long as anything held the exception, as a notebook does, and no
+  other process could open the file. The connection is now closed before the
+  error is raised. One you opened yourself is still yours to close.
+
+- **A commit that failed left wrong answers or the wrong error.** When COMMIT
+  itself failed, on a full disk for example, ``update()``, ``delete()`` and
+  ``add_relations()`` raised the error but kept the routing state of the rows
+  that were never saved, so the handle could read a multipart feature as one
+  segment. That state is now put back. ``migrate_v1_to_v2()`` and
+  ``coalesce_multipart()`` reported "no transaction is active" in place of the
+  failure, and an interrupt left the connection inside their transaction; both
+  now roll back and raise the original error.
+
+- ``delete()``, ``add_relations()`` **and** ``_insert()`` **could stop part-way.** Each
+  runs several statements, one at a time, so a failure part-way, such as an
+  interrupt during the closure rebuild, left some of them applied: features
+  deleted but their edges kept, or the closure emptied and never rebuilt. Each
+  is now one transaction, as ``update()`` already was. On a schema v1 database
+  opened with ``upgrade="never"``, ``delete()`` did exactly that: it removed the
+  features and their attributes, then failed on the missing ``segments`` table.
+  ``delete()`` and ``_insert()`` now refuse such a database up front, as ``update()``
+  does, and say how to upgrade it.
+
+- **Editing a feature through** ``add_relation()`` **could lose data.** A feature that ``parent_func`` or
+  ``child_func`` returns is written back, and three cases went wrong. On a multipart feature, the attributes
+  of every segment but the first were deleted from the search tables and the edit reached none of the
+  segments; it is now made on each, and what a segment has of its own stays. A feature moved to another
+  sequence was not found there by ``region()``. And a callback that changed the ID left attribute rows without a
+  feature; that is now a ``FeatureNotFoundError``. After any of the three, a strict database refused
+  every later ``update()``.
+
+- ``coalesce_multipart()`` **failed on a plain connection to a database with an
+  R-tree.** It takes a connection as well as a ``FeatureDB``, but DuckDB will not
+  modify a table whose index type it does not know, so it stopped with
+  "unknown index type 'RTREE'". It now loads the spatial extension first, as
+  ``FeatureDB`` does when it opens such a file.
+  On a v1 database it now says to upgrade first, where it failed on a missing column.
+
+- **A** ``transform`` **that returned something other than a feature failed with an**
+  ``AttributeError`` **naming an internal field.** A gffutils transform that builds
+  a new ``gffutils.Feature`` did this. It is now a ``TypeError`` that says what a
+  transform may return: the feature it was given, a gffbase ``Feature``, ``True``
+  to keep the record as it is, or a false value to drop it.
+
+- **A GFF3 column 9 with a space on both sides of its semicolons gave IDs
+  ending in a space.** In ``ID=g1 ; Name=x`` the ID read as ``g1``, with a
+  trailing space, so ``db["g1"]`` raised ``FeatureNotFoundError`` where
+  gffutils finds the gene, and ``db.dialect`` recorded ``"; "`` as the
+  separator, so a feature edited in such a file was written back with it.
+  Compat mode now reads the space before each ``;`` as part of the separator,
+  as gffutils does, in the Rust parser and the pure-Python fallback alike;
+  strict mode still keeps every byte. A database that an earlier version built
+  from such a file keeps its IDs, and ``update()`` reads new lines the same way
+  for it. Build it again to get ``g1``.
+
+- **The pure-Python fallback worded its messages unlike the Rust parser.**
+  Its error and warning ``message`` began with "line N: ", which the Rust
+  parser puts in ``str(exc)`` only, and it quoted the offending text Python's
+  way (``'ID '``) where the Rust parser writes ``"ID "``. The same file gave
+  different ``message`` text depending on which parser ran; the fallback now
+  writes what the Rust parser writes.
+
+- ``gffbase stats`` **printed** ``index B-tree`` **for a database without an
+  R-tree.** 0.3.0 dropped the multi-column B-tree on ``(seqid, start, end)``,
+  since DuckDB never used it, but the label and several docs pages still
+  described it. Without the R-tree, ``region()`` filters a scan of
+  ``features``; the label now reads ``index none``, and the docs say the same.
+
+.. _changelog--040-testing-and-ci:
+
+Testing and CI
+~~~~~~~~~~~~~~
+
+- **Python 3.15 is supported and tested.** The one wheel per platform covers it.
+  CI runs every supported Python, 3.11 to 3.15, on Linux, and the qualification
+  and release-wheel jobs run all five on every platform. pybedtools has no 3.15
+  wheel yet, so ``gffbase[pybedtools]``, ``[plot]`` and ``[all]`` compile it there,
+  which needs a C++ compiler and the zlib headers.
+- **Python 3.11 is the floor everywhere.** The floors job runs DuckDB 1.4.1 and
+  PyArrow 18.1.0 on 3.11, and Windows CI runs on 3.11. Every floating cell now
+  resolves DuckDB 2, so the pinned DuckDB 1.5 cells and the floors job keep 1.x
+  tested. A test checks that ``requires-python``, the classifiers, the wheel tag,
+  mypy, ruff and the release inspector state the same floor.
+- **A DuckDB release that breaks gffbase is found before it is out.** A weekly
+  job runs the suite on DuckDB's newest preview build. When the weekly run
+  fails, it opens a GitHub issue, or comments on the one already open.
+- **GitHub Actions moved to their Node 24 versions,** still pinned by commit.
+- **Every documentation example runs in the test suite,** shell commands included, and the output printed
+  under one has to match. 64 Python examples used to be skipped; 8 are now, each with its reason.
+- **The spatial benchmark samples the same regions on every run.** It drew them, with a fixed seed, from a
+  list whose order DuckDB does not fix, so two runs of the same file timed different queries.
+
+.. _changelog--040-documentation:
+
+Documentation
+~~~~~~~~~~~~~
+
+- **A compatibility policy.** A database from an earlier 0.x release keeps opening. The documented API breaks
+  only in a minor release, after a deprecation warning that lasts at least one minor release. Support for a
+  Python or DuckDB line ends only in a minor release. The installation page has it in full.
+- **The pages were rewritten and checked against the code.** The usage gallery shows every public method with
+  its output, and the database schema page describes every table. Among the errors this found: the
+  page on modes had three parser rules wrong, the splice-site example swapped donor and acceptor on the minus
+  strand, and the connections page said that a second query stops a running loop, which has not been so since
+  0.2.1.
+- **Performance** explains why a loop that runs one statement per call is slower under DuckDB 2: each
+  statement costs about twice as much to plan as under DuckDB 1.5. It also says what to do instead.
+
 .. _changelog--031:
 
-`0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-21
+`0.3.1 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.0...v0.3.1>`__ — 2026-12-24
 ----------------------------------------------------------------------------------------
 
 DuckDB 2 support. On Python 3.11 and later, ``pip install gffbase`` resolves

@@ -3,61 +3,33 @@
 Cookbooks
 =========
 
-Concrete recipes for the most common real-world annotation workflows.
-
-These pages target the real multi-GB corpora, which is what makes them
-useful and also what stops most of their snippets running in CI. Snippets
-that *can* run against the small vendored fixtures are executed by
-``tests/test_docs_snippets.py``; the rest carry an explicit skip marker naming
-the corpus they need. Fetch those with ``python benchmarks/download_corpora.py``.
+Recipes for the annotations people use most. Each page starts from a file that ships with
+gffbase or a download it names, so you can copy the examples in order and run them. CI
+runs them too.
 
 .. list-table::
    :header-rows: 1
-   :widths: 50 50
+   :widths: 40 60
 
    * - Cookbook
-     - Topic
-   * - :doc:`GENCODE / Ensembl <cookbook_gencode_ensembl>`
-     - Deeply nested gene → transcript → exon hierarchies
+     - What it covers
+   * - :doc:`GENCODE and Ensembl <cookbook_gencode_ensembl>`
+     - Walking genes, filtering by biotype, BED12 tracks
    * - :doc:`NCBI RefSeq <cookbook_refseq>`
-     - Massive chromosome records, ``Dbxref``, ``Note``, ``gbkey`` tags
+     - Accessions for chromosome names, CDSs on several lines, ``Dbxref``
    * - :doc:`MANE <cookbook_mane>`
-     - Filtering for ``tag=MANE_Select`` and ``tag=MANE_Plus_Clinical``
-   * - :doc:`Machine Learning Workflows <cookbook_ml_workflows>`
-     - Bulk feature extraction → PyArrow → Hugging Face / PyTorch with zero per-row Python overhead
+     - ``MANE_Select`` and ``MANE_Plus_Clinical``, on the MANE v1.5 release
+   * - :doc:`Machine learning workflows <cookbook_ml_workflows>`
+     - Batched tables for PyTorch, Hugging Face ``datasets`` and polars
 
 .. _cookbooks--conventions:
 
-Conventions
------------
+Before you start
+----------------
 
-.. docs-test: skip reason="illustrative: needs a real annotation file"
-
-.. code-block:: python
-
-   from gffbase import create_db, FeatureDB
-
-   # Build once...
-   with create_db("annotation.gff3", "annotation.duckdb", force=True) as db:
-       ...
-
-   # ...then re-open for querying.
-   with FeatureDB("annotation.duckdb") as db:
-       ...
-
-**Always close the handle** -- with a ``with`` block, or ``db.close()``. A
-writable connection holds an exclusive lock on the database file, so an
-unclosed handle stops any other process from opening it and, on Windows,
-stops the file being replaced at all. For read-only fan-out across worker
-processes, open with ``FeatureDB(path, read_only=True)``; see
-:doc:`Connections & concurrency <connections>`.
-
-The cookbooks assume ``gffbase`` is on the import path (``pip install gffbase``,
-or ``pip install -e .`` from a checkout) and that DuckDB's spatial extension is
-available -- it downloads on first ingest, and gffbase falls back to a
-B-tree index if that download cannot happen.
-
-----
+Install gffbase with ``pip install gffbase``. Close each database when you are done with
+it, or open it in a ``with`` block: while a handle that can write is open, no other
+process can open the file. :doc:`Connections & concurrency <connections>` has the details.
 
 .. toctree::
    :maxdepth: 1

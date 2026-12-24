@@ -42,10 +42,9 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-import random
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,6 +52,7 @@ sys.path.insert(0, str(ROOT))
 
 from benchmarks.common import (
     OUT,
+    REGION_SEED,
     RESULTS,
     benchmark_env,
     benchmark_results_evidence_error,
@@ -60,6 +60,7 @@ from benchmarks.common import (
     configure_duckdb_connection,
     database_signature,
     du,
+    measure_candidate,
     merge_results,
     pretty_bytes,
     pretty_seconds,
@@ -67,6 +68,7 @@ from benchmarks.common import (
     repeat,
     require_free_disk,
     run_subprocess,
+    sample_regions,
     sha256_file,
     signatures_match,
 )
@@ -74,11 +76,6 @@ from benchmarks.corpora import CORPORA as CORPUS_REGISTRY
 from benchmarks.corpora import corpus_path
 
 DATA = ROOT / "benchmarks" / "data"
-
-#: Fixed so region sampling is reproducible. Recorded in the results file --
-#: it was deterministic before, but undocumented, so a reader could not tell
-#: whether two runs sampled the same regions.
-REGION_SEED = 20260501
 
 #: Rough peak transient (GiB) for a corpus pair: gffbase DuckDB + legacy
 #: SQLite + working space. Used for the pre-flight so a sweep fails before
@@ -226,32 +223,6 @@ def run_legacy_with_timeout(
         env_extra=benchmark_env(threads),
     )
     return result
-
-
-def sample_regions_from_db(
-    db_path: Path, n: int = 5000, seed: int = REGION_SEED, *, threads: int = 1
-) -> list[tuple[str, int, int]]:
-    import duckdb
-
-    con = duckdb.connect(str(db_path), read_only=True)
-    configure_duckdb_connection(con, threads)
-    rows = con.execute("""
-        SELECT seqid, MIN(start) AS lo, MAX("end") AS hi
-        FROM features GROUP BY seqid HAVING COUNT(*) > 50
-    """).fetchall()
-    con.close()
-    if not rows:
-        return []
-    rng = random.Random(seed)
-    out = []
-    while len(out) < n:
-        seqid, lo, hi = rng.choice(rows)
-        if hi - lo < 5_000:
-            continue
-        rstart = rng.randint(lo, hi - 5_000)
-        rend = rstart + rng.randint(1_000, 5_000)
-        out.append((seqid, rstart, rend))
-    return out
 
 
 def bench_spatial(db_path: Path, regions, repeats: int = 1, *, threads: int = 1) -> dict:
@@ -594,7 +565,7 @@ def run_one(corpus: dict, args) -> dict:
         else None
     )
     if spatial is None:
-        regions = sample_regions_from_db(gffbase_db, n=args.n_spatial, threads=args.threads)
+        regions = sample_regions(gffbase_db, n=args.n_spatial, threads=args.threads)
         if regions:
             spatial = bench_spatial(gffbase_db, regions, repeats=args.repeats, threads=args.threads)
             print(
@@ -640,7 +611,7 @@ def run_one(corpus: dict, args) -> dict:
         # the most recent write. Without this, a corpus that errored would keep
         # its stale row and publish it under a fresh, honest-looking stamp.
         "measured": {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "timestamp_utc": datetime.now(UTC).isoformat(timespec="seconds"),
             "git_commit": _git_commit(),
             "git_dirty": _git_dirty(),
         },
@@ -711,7 +682,7 @@ def main() -> None:
         "--publish",
         action="store_true",
         help=(
-            "copy the finished run to benchmarks/results/06_mega.json, which is "
+            "copy the finished run to benchmarks/results/06_mega.<platform>.json, "
             "the committed file the published tables are generated from. "
             "Without this the run lands only in benchmarks/out/ (gitignored) "
             "and the docs keep rendering the previous measurement."
@@ -782,8 +753,18 @@ def main() -> None:
         help="keep every database. Needs ~38 GiB free; the sweep will not fit "
         "on a normal laptop disk.",
     )
+    ap.add_argument(
+        "--candidate-version",
+        help="the gffbase version under test, when it is not the one the published tables "
+        "describe. The installed package and the wheel must both be this version.",
+    )
     args = ap.parse_args()
 
+    if args.candidate_version is not None:
+        try:
+            measure_candidate(args.candidate_version)
+        except ValueError as exc:
+            ap.error(f"--candidate-version: {exc}")
     if args.threads < 1:
         ap.error("--threads must be >= 1")
     if args.repeats < 1:
@@ -807,7 +788,7 @@ def main() -> None:
             if before != sp:
                 print(f"  {key}: {before} -> {sp}", flush=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
-        print(f"rederived {path.relative_to(ROOT)} (no measured value changed)", flush=True)
+        print(f"rederived {path} (no measured value changed)", flush=True)
         return
 
     selected = set(args.only) if args.only else {c["key"] for c in CORPORA}
@@ -879,7 +860,7 @@ def main() -> None:
                 "\nNOT publishing: the merged file would mix runs.\n  "
                 + "\n  ".join(stale)
                 + "\n\nRe-run the missing corpora, then publish. The measured rows are "
-                f"safe in {Path(out_path).relative_to(ROOT)}.",
+                f"safe in {out_path}.",
                 flush=True,
             )
             return
@@ -890,7 +871,7 @@ def main() -> None:
                 "\nNOT publishing: invalid benchmark evidence.\n  "
                 + evidence_error
                 + "\n\nRe-run the affected corpus; the measured rows are safe in "
-                + f"{Path(out_path).relative_to(ROOT)}.",
+                + f"{out_path}.",
                 flush=True,
             )
             return
@@ -902,7 +883,7 @@ def main() -> None:
         published = RESULTS / f"06_mega.{_platform_key()}.json"
         published.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(out_path, published)
-        print(f"Published → {published.relative_to(ROOT)}", flush=True)
+        print(f"Published → {published}", flush=True)
         print(
             "  Regenerate the tables with: python tools/gen_benchmark_tables.py --write",
             flush=True,

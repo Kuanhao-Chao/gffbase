@@ -13,29 +13,31 @@
 
 ## What is GFFBase?
 
-**A high-performance genomic-annotation engine — a SIMD Rust parser, a DuckDB
-columnar backend and a zero-copy PyArrow interface — built for whole-genome
-ingest and bulk machine-learning feature extraction, and a drop-in successor to
-[`gffutils`](https://github.com/daler/gffutils).**
-
-The legacy `FeatureDB` / `Feature` / `create_db` / `DataIterator` / `GFFWriter` /
-`merge_criteria` API is preserved verbatim, so most scripts migrate by changing
+GFFBase is a genome annotation database built for whole-genome GFF3 and GTF
+files and for bulk extraction of features into machine-learning pipelines. It
+pairs a Rust parser with DuckDB columnar storage and returns PyArrow tables,
+and it keeps the API of [`gffutils`](https://github.com/daler/gffutils):
+`FeatureDB`, `Feature`, `create_db`, `DataIterator`, `GFFWriter` and
+`merge_criteria` work as they do there, so most scripts migrate by changing
 one import line.
 
 ## Install
 
+<!-- docs-test: skip reason="installs from PyPI" -->
 ```bash
 pip install gffbase
 ```
 
-Universal `abi3` wheels: one binary per platform covers CPython 3.10 through
-3.14, and no Rust toolchain is needed. Source and development builds are in the
-[installation guide](https://khchao.com/gffbase/content/installation.html).
+Universal `abi3` wheels: one binary per platform covers CPython 3.11 through
+3.15, and no Rust toolchain is needed. Source and development builds are in the
+[installation guide](https://khchao.com/gffbase/content/installation.html). It also has the
+[compatibility policy](https://khchao.com/gffbase/content/installation.html#installation-compatibility-policy):
+what later releases may change.
 
-> **0.3.1 is the current release**, for DuckDB 2: on Python 3.11 and later,
-> `pip install gffbase` resolves DuckDB 2, and parts of 0.3.0 fail under it.
-> Upgrade, or pin `duckdb<2` to stay on 0.3.0. 0.3.0 made ingest 2.4 to 2.9×
-> faster, in under a third of the memory on whole-genome files. Coming from
+> **0.4.0 is the current release.** A write that fails or is rolled back now
+> leaves the database as it was, and a database built under DuckDB 2 also opens
+> under DuckDB 1.x. It needs Python 3.11 or later. Coming from 0.3.0, upgrade:
+> pip installs DuckDB 2, and parts of 0.3.0 fail under it. Coming from
 > 0.2.0, upgrade: 0.2.1 fixed defects that silently lost data. Coming from
 > 0.1.0, 0.2 and later fix two SQL injection vulnerabilities
 > ([advisory](https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg))
@@ -44,54 +46,70 @@ Universal `abi3` wheels: one binary per platform covers CPython 3.10 through
 
 ## Quick start
 
-<!-- docs-test: skip reason="needs the GENCODE v49 corpus" -->
+gffbase ships a few small annotation files for examples; this one is a gene
+from GENCODE v19. `create_db` reads GTF or GFF3, gzipped or not, and tells
+them apart by itself.
+
 ```python
+import gffbase
 from gffbase import create_db
 
-# Ingest a GTF or GFF3 — format auto-detected, gzip transparent.
-with create_db("gencode.v49.basic.annotation.gtf.gz", "gencode.duckdb") as db:
+path = gffbase.example_filename("gencode-v19.gtf")
 
+with create_db(path, "gencode.duckdb", force=True) as db:
     # Walk one gene's hierarchy. GENCODE ids carry their version.
-    for tx in db.children("ENSG00000139618.19", level=1, featuretype="transcript"):
-        print(tx.id, tx.start, tx.end)
+    for tx in db.children("ENSG00000223972.4", level=1, featuretype="transcript"):
+        print(tx.id, tx.start, tx.end)          # ENST00000456328.2 11869 14409 ...
 
-    # Overlap query, routed to the per-seqid R-tree.
-    for exon in db.region("chr17:43044295-43125483", featuretype="exon"):
-        print(exon)
+    # Features overlapping an interval, found through the R-tree.
+    for exon in db.region("chr1:12000-12700", featuretype="exon"):
+        print(exon.id, exon.start, exon.end)    # exon_1 11869 12227 ...
 ```
 
+The same code runs on a whole genome; the
+[datasets page](https://khchao.com/gffbase/content/datasets.html) gives the
+GENCODE release the benchmarks use and how to download it.
+
 Coming from `gffutils`? `import gffbase as gffutils` is usually the only change
-you need — but read the [migration guide](https://khchao.com/gffbase/content/migration.html) first,
-for the one loop pattern you should not port unchanged.
+you need. Read the [migration guide](https://khchao.com/gffbase/content/migration.html)
+first, for the one loop pattern not to port unchanged.
 
 ## Bulk extraction without Python objects
 
-The workload GFFBase exists for: pull every exon for tens of thousands of
-transcripts, hand the columns to a tensor, train. One set-based query returns
-DuckDB's own Arrow buffers, and **no** `Feature` **object is constructed at any
-layer** — where a per-feature Python loop allocates millions of throwaway
-objects and that allocation dominates everything else.
+Pulling every exon of tens of thousands of transcripts into a tensor is what
+GFFBase was built for. A per-feature Python loop spends most of its time
+allocating millions of objects it then throws away. One batched call is one
+query instead: DuckDB builds the Arrow table and hands it to Python without
+copying it, and no `Feature` object is made along the way.
 
-<!-- docs-test: skip reason="illustrative: an id list the reader supplies" -->
 ```python
-exons = db.children_batched(
-    transcript_ids,              # an iterable of 50 000 IDs
-    featuretype="exon",
-    format="arrow",              # "df" and "polars" also supported
-)
-# A pyarrow.Table sharing memory with DuckDB. Its "anchor" column carries the
-# input id for each row, so per-transcript groups survive without N queries.
+from gffbase import FeatureDB
 
+db = FeatureDB("gencode.duckdb")
+transcript_ids = [tx.id for tx in db.features_of_type("transcript")]
+
+exons = db.children_batched(
+    transcript_ids,              # any iterable of ids; 50,000 is fine
+    featuretype="exon",
+    format="arrow",              # or "df" for pandas, "polars" for polars
+)
+# The "anchor" column holds the input id of each row, so the rows can be
+# grouped by transcript without another query.
+```
+
+```python
 import torch
+
 starts = torch.from_numpy(exons.column("start").to_numpy())
 ```
 
-`region_batched()` and `parents_batched()` offer the same zero-copy contract for
-spatial and parent workloads. One trade to know: a loop over a gffbase iterator
-(`for g in db.features_of_type("gene"): db.children(g)`) is prefetched and runs
-within 1.4–3.5× of `gffutils`, but a loop over a list of ids of your own,
-`for i in ids: db.children(i)`, is **slower** — each call is a DuckDB statement
-of its own — which is why the batched API exists.
+`region_batched()` and `parents_batched()` work the same way. One trade to
+know: a loop over a gffbase iterator, such as
+`for g in db.features_of_type("gene"): db.children(g)`, is answered from a
+prefetch and takes 1.4 to 3.5 times as long as in `gffutils` (measured with
+0.3.0), but a loop over ids you already hold, `for i in ids: db.children(i)`,
+is much slower than `gffutils`, because each call is a DuckDB statement of its
+own. That loop is what the batched API is for.
 
 End-to-end PyTorch and Hugging Face pipelines are in the
 [ML workflows cookbook](https://khchao.com/gffbase/content/cookbook_ml_workflows.html),
@@ -100,12 +118,12 @@ and every method has a snippet in the
 
 ## Measured against `gffutils`
 
-Head-to-head across five canonical human-genome annotations — one run, one
-machine, one commit. **gffbase ingests every corpus faster, 1.92× to 3.62×,**
-into a database 0.61× to 0.89× the size of gffutils' SQLite file. The narrowest
-margin is the GENCODE GTF row, the arm least favourable to gffbase: with parent
-inference off, gffutils' GTF path is a plain bulk insert. Batched extraction,
-spatial indexing and SQL over the whole corpus come on top.
+Measured with gffbase 0.3.0 across five canonical human-genome annotations, in
+one run on one machine from one commit: gffbase ingests each 1.92× to 3.62×
+faster than `gffutils`, into a database 0.61× to 0.89× the size of its SQLite
+file. The narrowest margin is GENCODE's GTF, where `gffutils` runs with parent
+inference off and its GTF path is a plain bulk insert. 0.4.0 ingests as fast on
+[the annotation measured with both](https://khchao.com/gffbase/content/performance.html#performance-040-against-03).
 
 <!-- BEGIN GENERATED: corpus-table -->
 | Corpus | Format | Lines | gffbase ingest | legacy ingest | speedup | peak RSS (ingest + full validation) | spatial qps | batched (5 k anchors) |
@@ -124,42 +142,43 @@ spatial indexing and SQL over the whole corpus come on top.
 *Generated from `benchmarks/results/06_mega.linux-x86_64.json` by `tools/gen_benchmark_tables.py`. Do not edit by hand.*
 <!-- END GENERATED: benchmark-provenance -->
 
-`peak RSS` is ingest **plus exhaustive validation**, not the cost of ingest:
-`validate_db` defaults to `sample=200` and the CLI never overrides it. No
-speedup is published unless both engines' correctness signatures match first,
-and every number is generated from a committed measurement file — a test fails
-if a published table stops matching it. The per-corpus analysis, the fairness
-constraints and the measured run-to-run spread are on the
-[performance](https://khchao.com/gffbase/content/performance.html) and
-[methodology](https://khchao.com/gffbase/content/methodology.html) pages.
+`peak RSS` measures ingest followed by validation at the full level with every
+feature's attributes re-parsed. `validate_db` and `gffbase validate` run the
+fast level by default, and re-parse a sample of 200 at the full level. A
+speedup is
+published only when both libraries' answers match, and every number comes
+from a committed measurement file, which a test compares the tables against.
+The [performance](https://khchao.com/gffbase/content/performance.html) and
+[methodology](https://khchao.com/gffbase/content/methodology.html) pages have
+the analysis per corpus, the fairness rules and the run-to-run spread.
 
 ## What's inside
 
-- **Rust + PyO3 parser** — streaming, SIMD line and tab splitting,
-  percent-decoding in and encoding back out, GTF semicolon-in-quotes safe, gzip
-  and one-file tar archives transparent, failures raised as line-numbered
-  `GFFFormatError`.
-- **Rust ingest producer** — ids, duplicates and batching without a Python
-  object per record, straight into DuckDB as Arrow; memory bounded by a budget.
-- **DuckDB columnar storage** — an 11-table schema plus 3 compatibility views,
-  set-based GTF gene/transcript synthesis, a materialized transitive closure,
-  and a per-seqid-banded R-tree built inline during ingest.
-- **Smart routing** — `region()` picks the R-tree or a zone-map-pruned scan;
-  `children()` and `parents()` look ids up in one table, and inside a loop over
-  a gffbase iterator are prefetched.
-- **Noisy input** — byte-order marks, CR line endings, CDS-only and AUGUSTUS
-  GTF, Liftoff ids, truncated gzip: read as meant, and reported
-  ([noisy files](https://khchao.com/gffbase/content/noisy_files.html)).
-- **Vectorized batched API** — `children_batched`, `parents_batched` and
-  `region_batched` return `pyarrow.Table`, `pandas.DataFrame` or
-  `polars.DataFrame` straight out of DuckDB's buffer pool.
-- **Drop-in legacy API** — plus `bed12`, `interfeatures`, an `execute()` SQL
-  escape hatch and `export_sqlite()`, with every remaining difference from
-  `gffutils` 0.14 declared and tested.
-- **Discontinuous features** — several lines sharing one `ID` are one logical
-  feature, with per-segment phase, `covered_length` and `explode_segments=`.
-- **A command line and validation** — `gffbase create|fetch|children|parents|region|search|rmdups|sanitize|validate|migrate`,
-  structural validation at two depths, and in-place migration of a v1 database.
+- A streaming Rust parser (PyO3). It splits lines and fields with SIMD,
+  decodes percent-escapes on the way in and encodes them on the way out, keeps
+  a `;` inside a quoted GTF value, reads gzip and single-file tar archives
+  directly, and raises `GFFFormatError` with the line number.
+- A Rust ingest stage that resolves ids and duplicates and batches rows into
+  DuckDB as Arrow, with no Python object per record and memory held to a
+  budget.
+- DuckDB storage: an 11-table schema and 3 compatibility views, GTF genes and
+  transcripts inferred in SQL, a closure table of every ancestor and
+  descendant, and an R-tree, banded by sequence, built during ingest.
+- Query routing: `region()` uses the R-tree, or scans when there is none;
+  `children()` and `parents()` read the closure table, and inside a loop over
+  a gffbase iterator they are answered from a prefetch.
+- Noisy input: byte-order marks, CR line endings, CDS-only and AUGUSTUS GTF,
+  Liftoff ids and truncated gzip are read as their authors meant, and
+  reported ([noisy files](https://khchao.com/gffbase/content/noisy_files.html)).
+- Batched calls: `children_batched`, `parents_batched` and `region_batched`
+  return a `pyarrow.Table`, a pandas `DataFrame` or a polars `DataFrame`.
+- The `gffutils` API, plus `bed12`, `interfeatures`, an `execute()` for SQL
+  and `export_sqlite()`. Every remaining difference from `gffutils` 0.14 is
+  listed and tested.
+- Discontinuous features: lines sharing one `ID` are one feature, with a phase
+  per segment, `covered_length` and `explode_segments=`.
+- A command line, `gffbase create|fetch|children|parents|region|search|rmdups|sanitize|stats|validate|migrate`,
+  validation at two depths, and in-place migration of a schema v1 database.
 
 ## Documentation
 
@@ -167,7 +186,7 @@ Full site: **[khchao.com/gffbase](https://khchao.com/gffbase/)**
 
 | Page | What's there |
 | --- | --- |
-| [Quickstart](https://khchao.com/gffbase/content/quickstart.html) | A ten-minute walkthrough on a demo annotation |
+| [Quickstart](https://khchao.com/gffbase/content/quickstart.html) | A walkthrough on a small demo annotation |
 | [Migration guide](https://khchao.com/gffbase/content/migration.html) | Drop-in checklist, and the one loop pattern to batch |
 | [Noisy files](https://khchao.com/gffbase/content/noisy_files.html) | What gffbase does with each non-standard input |
 | [Tuning](https://khchao.com/gffbase/content/tuning.html) | Threads, the memory budget, ingest stages, when to batch |
@@ -189,7 +208,7 @@ PR checklist. The repository ships
 
 ## License
 
-Apache License 2.0 — see [`LICENSE`](https://github.com/Kuanhao-Chao/gffbase/blob/main/LICENSE).
+Apache License 2.0; see [`LICENSE`](https://github.com/Kuanhao-Chao/gffbase/blob/main/LICENSE).
 
 ## Citation
 
@@ -201,7 +220,7 @@ If GFFBase contributes to your research, please cite it:
   title   = {{GFFBase}: Rust-accelerated GFF3/GTF parser with a
              DuckDB-backed storage engine and zero-copy PyArrow interface},
   year    = 2026,
-  version = {0.3.1},
+  version = {0.4.0},
   url     = {https://github.com/Kuanhao-Chao/gffbase},
 }
 ```

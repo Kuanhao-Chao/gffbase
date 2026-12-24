@@ -40,6 +40,8 @@ import pyarrow as pa
 
 from gffbase import parser as _parser
 from gffbase._dbutil import (
+    CATALOG_SCOPE,
+    STORAGE_SETTING,
     apply_settings,
     default_threads,
     fetch_one,
@@ -47,6 +49,7 @@ from gffbase._dbutil import (
     scalar,
     scalar_or,
 )
+from gffbase._dbutil import create as _create_database
 from gffbase._options import (
     IdSpecResolver,
     IngestOptions,
@@ -81,6 +84,7 @@ from gffbase.schema import (
     POST_LOAD_INDEXES,
     SCHEMA_VERSION,
     SEGMENTS_ALL_VIEW,
+    SPACED_SEMICOLONS,
     build_closure,
 )
 
@@ -243,6 +247,7 @@ class _ArrowBatchBuilder:
             ("key", pa.string()),
             ("value", pa.string()),
             ("idx", pa.int32()),
+            ("seg_idx", pa.int32()),
         ]
     )
 
@@ -277,6 +282,7 @@ class _ArrowBatchBuilder:
         self.a_key: list = []
         self.a_val: list = []
         self.a_idx: list = []
+        self.a_seg: list = []
 
     def append(
         self,
@@ -286,6 +292,8 @@ class _ArrowBatchBuilder:
         raw_id: str | None = None,
         occ: int = 0,
         id_origin: str = "attribute",
+        *,
+        seg_idx: int = 0,
     ):
         """Stage one feature.
 
@@ -293,6 +301,13 @@ class _ArrowBatchBuilder:
         resolution renamed it; it defaults to `feat_id`, which is correct
         whenever no rename happened. `(raw_id, occ)` is the surrogate identity
         the multipart resolve pass groups on.
+
+        `seg_idx` is non-zero for a strict-mode duplicate -- a line loaded
+        under a surrogate id. Its attribute rows are filed under `raw_id` and
+        `seg_idx` (its occurrence): the key they keep when the run is fused
+        whole, the usual outcome. So fusion leaves them where they are, rather
+        than re-pointing every one: 38.5 M rows on GENCODE, the step that
+        needed 4 GiB.
         """
         seqid = feat.seqid
         # Lazy y-band assignment: each new seqid gets the next slot.
@@ -322,6 +337,7 @@ class _ArrowBatchBuilder:
         self.f_id_origin.append(id_origin)
         self.f_seqid_y.append(y)
         pairs = feat.attributes_pairs
+        owner = raw_id if seg_idx else feat_id
         multivalued: set | None = None
         for k, v, idx in pairs:
             if not -(2**31) <= idx <= 2**31 - 1:
@@ -342,10 +358,11 @@ class _ArrowBatchBuilder:
                     multivalued = {key for key, _value, i in pairs if i > 0}
                 if k not in multivalued:
                     continue
-            self.a_fid.append(feat_id)
+            self.a_fid.append(owner)
             self.a_key.append(k)
             self.a_val.append(v)
             self.a_idx.append(idx)
+            self.a_seg.append(seg_idx)
 
     def __len__(self) -> int:
         return len(self.f_id)
@@ -381,6 +398,7 @@ class _ArrowBatchBuilder:
                 "key": self.a_key,
                 "value": self.a_val,
                 "idx": self.a_idx,
+                "seg_idx": self.a_seg,
             },
             schema=self.ATTRIBUTES_SCHEMA,
         )
@@ -525,7 +543,14 @@ def _column(spec, length: int) -> pa.Array:
     return pa.Array.from_buffers(pa.int32(), length, [None, _buffer(spec[1])])
 
 
-def _tables_from_producer(batch: dict) -> tuple[pa.Table, pa.Table]:
+def _tables_from_producer(batch: dict, *, fuse: bool = False) -> tuple[pa.Table, pa.Table]:
+    """One producer batch as the features and attributes tables to append.
+
+    With `fuse` (strict mode), attribute rows are filed as
+    `_ArrowBatchBuilder.append` files them: a duplicate line's under its
+    `raw_id` and occurrence. In that mode `raw_id` equals `id` on every other
+    line and `occ` is 0 there, so the two columns serve every row.
+    """
     n, m = batch["n"], batch["n_attributes"]
     feats = pa.table(
         {
@@ -542,16 +567,19 @@ def _tables_from_producer(batch: dict) -> tuple[pa.Table, pa.Table]:
     # DuckDB reads as fast as spelled-out strings, in a fraction of the memory.
     keys_spec = batch["a_keys"]
     n_keys = keys_spec[1].size // (4 if keys_spec[0] == "str" else 8) - 1
+    rows = _column(batch["a_feature_row"], m)
+    owners = feats["raw_id" if fuse else "id"].chunk(0)
     attrs = pa.table(
         {
-            "feature_id": pa.DictionaryArray.from_arrays(
-                _column(batch["a_feature_row"], m), feats["id"].chunk(0)
-            ),
+            "feature_id": pa.DictionaryArray.from_arrays(rows, owners),
             "key": pa.DictionaryArray.from_arrays(
                 _column(batch["a_key"], m), _column(keys_spec, n_keys)
             ),
             "value": _column(batch["a_value"], m),
             "idx": _column(batch["a_idx"], m),
+            "seg_idx": (
+                feats["occ"].chunk(0).take(rows) if fuse else pa.repeat(pa.scalar(0, pa.int32()), m)
+            ),
         }
     )
     return feats, attrs
@@ -590,8 +618,9 @@ def _unwrap_transformed(result, original, dialect: dict | None = None):
     and a re-rendered column 9. Those edits used to be dropped, so a transform
     that renamed a gene stored the old name and reported nothing.
 
-    A gffbase `Feature` built from scratch is converted; anything else is
-    returned as-is.
+    A gffbase `Feature` built from scratch is converted. Anything else, such
+    as a `gffutils.Feature` a ported transform builds, is a TypeError here
+    rather than an AttributeError on an internal field further on.
     """
     from gffbase.feature import Feature
 
@@ -629,7 +658,19 @@ def _unwrap_transformed(result, original, dialect: dict | None = None):
             attributes_pairs=[(k, v, i) for k, vs in items.items() for i, v in enumerate(vs)],
             extra=list(result.extra),
         )
-    return result if result is not original else original
+    if result is original or isinstance(result, ParsedFeature):
+        return result
+    kind = type(result)
+    name = (
+        kind.__qualname__
+        if kind.__module__ == "builtins"
+        else f"{kind.__module__}.{kind.__qualname__}"
+    )
+    raise TypeError(
+        f"transform returned a {name}. Return the feature it was given (edited or "
+        "not), a gffbase Feature, True to keep the record as it is, or a false "
+        "value to drop it."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -663,19 +704,34 @@ _MULTIPART_KEY = ("seqid", "source", "featuretype", "strand")
 
 
 def _multipart_runs(con) -> list[tuple]:
-    """Groups of loaded rows sharing one `raw_id`, with the predicate evaluated.
+    """Groups of loaded rows sharing one `raw_id`, as
+    `(raw_id, n, first_line, fusable)` in file order.
 
     One aggregate query rather than a query per candidate: the FlyBase 50k
     fixture alone has 345 runs, and a real annotation file has thousands.
+
+    In two steps: the ids that repeat, counted alone; then the constraint key
+    compared over those rows only. Comparing it over every row, as
+    `COUNT(DISTINCT col)` for each key column per `raw_id`, ran out of the
+    512 MiB ingest limit on GENCODE's 6 M features before fusion began, and
+    the memory budget then redid the whole stage at 1 GiB. `fusable` is the
+    test `COUNT(DISTINCT col) = 1` made: one distinct non-null value per key
+    column, which is what a non-null `MIN` equal to `MAX` says.
     """
-    distinct = ", ".join(f"COUNT(DISTINCT {col}) AS n_{col}" for col in _MULTIPART_KEY)
+    same = " AND ".join(
+        f"(MIN({col}) IS NOT NULL AND MIN({col}) = MAX({col}))" for col in _MULTIPART_KEY
+    )
     return con.execute(
         f"""
-        SELECT raw_id, COUNT(*) AS n, MIN(file_order) AS first_line, {distinct}
+        SELECT raw_id, COUNT(*) AS n, MIN(file_order) AS first_line, {same} AS fusable
         FROM features
-        WHERE raw_id IS NOT NULL AND is_synthetic = FALSE
+        WHERE is_synthetic = FALSE AND raw_id IN (
+            SELECT raw_id FROM features
+            WHERE raw_id IS NOT NULL AND is_synthetic = FALSE
+            GROUP BY raw_id
+            HAVING COUNT(*) > 1
+        )
         GROUP BY raw_id
-        HAVING COUNT(*) > 1
         ORDER BY MIN(file_order)
         """
     ).fetchall()
@@ -722,8 +778,8 @@ def _free_autoincrement(con, base: str, autoinc: dict) -> str:
             return candidate
 
 
-def _split_conflicting_run(con, raw_id: str, autoinc: dict) -> int:
-    """Partition a conflicting run by its constraint key.
+def _split_conflicting_run(con, raw_id: str, autoinc: dict) -> list[str]:
+    """Partition a conflicting run by its constraint key; return the new ids.
 
     The lowest `file_order` keeps the bare id; every other distinct key gets an
     autoincremented one. Rows that DO share a key stay together, so a file with
@@ -735,7 +791,7 @@ def _split_conflicting_run(con, raw_id: str, autoinc: dict) -> int:
         f"GROUP BY {', '.join(_MULTIPART_KEY)} ORDER BY MIN(file_order)",
         [raw_id],
     ).fetchall()
-    renamed = 0
+    renamed: list[str] = []
     for pos, row in enumerate(keys):
         if pos == 0:
             continue  # lowest file_order keeps the bare id
@@ -745,8 +801,77 @@ def _split_conflicting_run(con, raw_id: str, autoinc: dict) -> int:
             f"UPDATE features SET raw_id = ? WHERE raw_id = ? AND {predicate}",
             [new_raw, raw_id, *row[: len(_MULTIPART_KEY)]],
         )
-        renamed += 1
+        renamed.append(new_raw)
     return renamed
+
+
+def _staged_raw_ids(con, raw_ids: list[str]) -> str:
+    """Register `raw_ids` for a join and return the name. One table, not a
+    list parameter: GENCODE fuses 304 k runs. The unread result it may
+    replace is an UPDATE's row count, which nothing reads."""
+    register(
+        con,
+        "__mp_runs",
+        pa.table({"raw_id": pa.array(raw_ids, type=pa.string())}),
+        replace_unread=True,
+    )
+    return "__mp_runs"
+
+
+def _file_attributes_by_line(con, raw_ids: list[str]) -> None:
+    """File the attribute rows of these runs under each line's own id.
+
+    Load filed a duplicate line's rows under `(raw_id, occ)`, the key they
+    keep if the run is fused whole. A run being split is not: the split and
+    `_canonicalize_surrogates` move rows by id, so the rows go back to the
+    line that owns them, `(id, 0)`, as every other line's are.
+    """
+    staged = _staged_raw_ids(con, raw_ids)
+    try:
+        con.execute(
+            f"""
+            UPDATE attributes SET feature_id = f.id, seg_idx = 0
+            FROM features f
+            WHERE f.raw_id IN (SELECT raw_id FROM {staged}) AND f.occ > 0
+              AND attributes.feature_id = f.raw_id AND attributes.seg_idx = f.occ
+            """
+        )
+    finally:
+        con.unregister(staged)
+
+
+def _file_attributes_by_segment(con, raw_ids: list[str]) -> None:
+    """File the attribute rows of these groups as fusion leaves them.
+
+    After a split, a line's position in its group -- its `seg_idx` -- is no
+    longer its occurrence in the file, so the rows filed by line are moved to
+    `(logical id, seg_idx)` here; segment 0's already are. Every run then
+    reaches `_fuse_multipart` filed the same way.
+
+    The logical id is the id of the group's first line, the row fusion keeps --
+    NOT its `raw_id`. Ingest makes the two equal, but a coalesced v1 database
+    need not: rule 2 of `_reconstruct_raw_ids` gives a literal `x_1` that
+    precedes `x` the `raw_id` `x`, so `x_1` survives, and rows filed under `x`
+    would be left naming a feature fusion deletes.
+    """
+    staged = _staged_raw_ids(con, raw_ids)
+    try:
+        con.execute(
+            f"""
+            UPDATE attributes SET feature_id = m.logical_id, seg_idx = m.seg_idx
+            FROM (
+                SELECT id,
+                       FIRST_VALUE(id) OVER w   AS logical_id,
+                       ROW_NUMBER() OVER w - 1  AS seg_idx
+                FROM features
+                WHERE raw_id IN (SELECT raw_id FROM {staged})
+                WINDOW w AS (PARTITION BY raw_id ORDER BY file_order, id)
+            ) m
+            WHERE attributes.feature_id = m.id AND m.seg_idx > 0
+            """
+        )
+    finally:
+        con.unregister(staged)
 
 
 def _canonicalize_surrogates(con) -> None:
@@ -783,23 +908,35 @@ def _fuse_multipart(con, raw_ids: list[str], has_spatial: bool) -> int:
     Set-based over every run at once. The surviving row is the one with the
     lowest `file_order`; it keeps the bare id, and its coordinates widen to the
     envelope so the existing R-tree and every v1 query shape stay correct.
+
+    Attribute rows stay where they are: they arrive filed under
+    `(logical id, seg_idx)` already (see `_ArrowBatchBuilder.append` and
+    `_file_attributes_by_segment`), and the logical id is the id segment 0
+    carries -- the bare `raw_id` after ingest. Only rows repeating segment 0's
+    are dropped.
     """
-    con.execute("DROP TABLE IF EXISTS __mp_rows")
-    con.execute(
-        """
-        CREATE TEMP TABLE __mp_rows AS
-        SELECT
-            f.id, f.raw_id, f.start, f."end", f.score, f.frame,
-            f.attributes_blob, f.extra_blob, f.file_order, f.seqid_y,
-            ROW_NUMBER() OVER w - 1                    AS seg_idx,
-            FIRST_VALUE(f.id)              OVER w      AS logical_id,
-            FIRST_VALUE(f.attributes_blob) OVER w      AS seg0_blob
-        FROM features f
-        JOIN (SELECT UNNEST(?::VARCHAR[]) AS raw_id) k ON k.raw_id = f.raw_id
-        WINDOW w AS (PARTITION BY f.raw_id ORDER BY f.file_order, f.id)
-        """,
-        [raw_ids],
-    )
+    staged = _staged_raw_ids(con, raw_ids)
+    try:
+        con.execute("DROP TABLE IF EXISTS __mp_rows")
+        # Narrow: whether a segment repeats segment 0's column 9 is decided
+        # here, once, so neither blob is carried for the 2.4 M rows of a
+        # GENCODE-sized pass. The payload is read from `features` below.
+        con.execute(
+            f"""
+            CREATE TEMP TABLE __mp_rows AS
+            SELECT
+                f.id, f.start, f."end",
+                ROW_NUMBER() OVER w - 1        AS seg_idx,
+                FIRST_VALUE(f.id) OVER w       AS logical_id,
+                f.attributes_blob IS NOT DISTINCT FROM FIRST_VALUE(f.attributes_blob) OVER w
+                                               AS same_as_seg0
+            FROM features f
+            WHERE f.raw_id IN (SELECT raw_id FROM {staged})
+            WINDOW w AS (PARTITION BY f.raw_id ORDER BY f.file_order, f.id)
+            """
+        )
+    finally:
+        con.unregister(staged)
 
     # Segment 0 is stored too, even though `features` carries its blob: the
     # feature row's coordinates become the envelope, so segment 0's own
@@ -809,20 +946,30 @@ def _fuse_multipart(con, raw_ids: list[str], has_spatial: bool) -> int:
         INSERT INTO segments (feature_id, seg_idx, start, "end", score, frame,
                               attributes_blob, extra_blob, file_order,
                               attrs_same_as_seg0, seqid_y)
-        SELECT logical_id, seg_idx, start, "end", score, frame,
-               COALESCE(attributes_blob, ''::BLOB), extra_blob, file_order,
-               attributes_blob IS NOT DISTINCT FROM seg0_blob, seqid_y
-        FROM __mp_rows
+        SELECT r.logical_id, r.seg_idx, f.start, f."end", f.score, f.frame,
+               COALESCE(f.attributes_blob, ''::BLOB), f.extra_blob, f.file_order,
+               r.same_as_seg0, f.seqid_y
+        FROM __mp_rows r
+        JOIN features f ON f.id = r.id
         """
     )
 
-    # Widen the survivor to the envelope.
+    # Widen the survivor to the envelope -- and its R-tree box with it, in the
+    # same pass: a second UPDATE rewrote every survivor's row again.
+    bbox = (
+        """,
+            bbox       = CASE WHEN agg.min_start IS NULL OR agg.max_end IS NULL THEN NULL
+                         ELSE ST_MakeEnvelope(agg.min_start, features.seqid_y,
+                                              agg.max_end, features.seqid_y + 1) END"""
+        if has_spatial
+        else ""
+    )
     con.execute(
-        """
+        f"""
         UPDATE features SET
             start      = agg.min_start,
             "end"      = agg.max_end,
-            n_segments = agg.n
+            n_segments = agg.n{bbox}
         FROM (
             SELECT logical_id, MIN(start) AS min_start, MAX("end") AS max_end,
                    COUNT(*) AS n
@@ -831,40 +978,84 @@ def _fuse_multipart(con, raw_ids: list[str], has_spatial: bool) -> int:
         WHERE features.id = agg.logical_id
         """
     )
-    if has_spatial:
-        con.execute(
-            """
-            UPDATE features SET bbox = CASE
-                WHEN start IS NULL OR "end" IS NULL THEN NULL
-                ELSE ST_MakeEnvelope(start, seqid_y, "end", seqid_y + 1) END
-            WHERE id IN (SELECT DISTINCT logical_id FROM __mp_rows)
-            """
-        )
 
-    # Attribute rows. Where a segment repeats segment 0's column 9 byte for
-    # byte -- which NCBI does on every CDS line -- its rows are redundant and
-    # are dropped, so the table stays the size it was in v1. Where it differs,
-    # they are re-pointed at the logical id and tagged with the owning segment.
-    con.execute(
-        """
-        DELETE FROM attributes WHERE feature_id IN (
-            SELECT id FROM __mp_rows
-            WHERE seg_idx > 0 AND attributes_blob IS NOT DISTINCT FROM seg0_blob
-        )
-        """
-    )
-    con.execute(
-        """
-        UPDATE attributes SET feature_id = r.logical_id, seg_idx = r.seg_idx
-        FROM __mp_rows r
-        WHERE attributes.feature_id = r.id AND r.seg_idx > 0
-        """
-    )
+    # Where a segment repeats segment 0's column 9 byte for byte -- which NCBI
+    # does on every CDS line -- its rows are redundant and are dropped, so the
+    # table stays the size it was in v1. Where it differs, they stay, filed
+    # under the segment that owns them.
+    if scalar(con, "SELECT COUNT(*) FROM __mp_rows WHERE seg_idx > 0 AND same_as_seg0"):
+        _drop_redundant_attribute_rows(con)
 
     con.execute("DELETE FROM features WHERE id IN (SELECT id FROM __mp_rows WHERE seg_idx > 0)")
     n = scalar(con, "SELECT COUNT(DISTINCT logical_id) FROM __mp_rows")
     con.execute("DROP TABLE __mp_rows")
     return int(n)
+
+
+_ATTRIBUTES_DEFINITION = re.compile(
+    r'^\s*CREATE\s+TABLE\s+(?:"?main"?\.)?"?attributes"?\s*\(', re.I
+)
+_REDUNDANT_SEGMENT = """
+    SELECT 1 FROM __mp_rows r
+    WHERE r.seg_idx > 0 AND r.same_as_seg0
+      AND r.logical_id = attributes.feature_id
+      AND r.seg_idx = attributes.seg_idx
+"""
+
+
+def _drop_redundant_attribute_rows(con) -> None:
+    """Drop the attribute rows of segments `__mp_rows` marks as repeating
+    segment 0's column 9.
+
+    By writing the rows that stay into a fresh table and swapping it in, not by
+    DELETE. A DELETE keeps an 8-byte slot for every row of each 2,048-row
+    vector it touches, memory it cannot spill: about 430 MB for RefSeq's 55 M
+    rows, which ran out at the budget's 512 MB. And a DELETE that runs out
+    partway is not undone by ROLLBACK -- the rows stay marked, so the budget's
+    retry failed with "Conflict on tuple deletion!" (DuckDB 1.5.5, and 2.0.1
+    too). The copy streams in a few MiB and rolls back cleanly.
+
+    The fresh table is the live one's own definition, as DuckDB's catalog has
+    it -- a migrated database's may differ from `schema.DDL` -- and its indexes
+    are rebuilt on it: a database migrated from before 0.3.0 has
+    `attributes_fid`. Rows keep their order, which readers break ties on.
+    """
+    # This database's table, not another's of the same name: a caller's
+    # connection may have a second gffbase database attached.
+    definition = scalar_or(
+        con,
+        f"SELECT sql FROM duckdb_tables() WHERE table_name = 'attributes' AND {CATALOG_SCOPE}",
+        None,
+    )
+    if definition is None or not _ATTRIBUTES_DEFINITION.match(definition):
+        # A form this does not recognize: the DELETE, correct whenever memory suffices.
+        con.execute(f"DELETE FROM attributes WHERE EXISTS ({_REDUNDANT_SEGMENT})")
+        return
+    indexes = [
+        row[0]
+        for row in con.execute(
+            "SELECT sql FROM duckdb_indexes() "
+            f"WHERE table_name = 'attributes' AND sql IS NOT NULL AND {CATALOG_SCOPE}"
+        ).fetchall()
+    ]
+    con.execute("DROP TABLE IF EXISTS __attributes_kept")
+    con.execute(_ATTRIBUTES_DEFINITION.sub("CREATE TABLE __attributes_kept(", definition, count=1))
+    # ORDER BY rowid: an INSERT fed through a join does not keep its rows'
+    # order, on any DuckDB this supports.
+    con.execute(
+        """
+        INSERT INTO __attributes_kept
+        SELECT a.* FROM attributes a
+        ANTI JOIN (
+            SELECT logical_id, seg_idx FROM __mp_rows WHERE seg_idx > 0 AND same_as_seg0
+        ) r ON r.logical_id = a.feature_id AND r.seg_idx = a.seg_idx
+        ORDER BY a.rowid
+        """
+    )
+    con.execute("DROP TABLE attributes")
+    con.execute("ALTER TABLE __attributes_kept RENAME TO attributes")
+    for sql in indexes:
+        con.execute(sql)
 
 
 def _insert_rows(con, table: str, columns: tuple[str, ...], rows: list[tuple]) -> None:
@@ -906,12 +1097,20 @@ def _record_id_conflicts(con, rows: list[tuple]) -> None:
     )
 
 
-def resolve_multipart(con, options, autoinc: dict, has_spatial: bool) -> int:
+def resolve_multipart(
+    con, options, autoinc: dict, has_spatial: bool, *, attributes_filed_by_line: bool = False
+) -> int:
     """Fuse duplicate-id runs into discontinuous features. Returns the count.
 
     Skipped entirely when no `raw_id` collided -- the case for every GTF corpus
-    and for GENCODE GFF3 -- so the cost on a file without discontinuous
-    features is one aggregate query that returns no rows.
+    -- so the cost on a file without discontinuous features is one aggregate
+    query that returns no rows. (GENCODE GFF3 is not such a file: every CDS and
+    UTR line of a transcript shares one ID, 304 k runs in v49.)
+
+    `attributes_filed_by_line` says every attribute row is filed under its own
+    line's id, as in a v1 database being coalesced. Ingest instead files a
+    duplicate line's rows under the key fusion leaves them at; see
+    `_ArrowBatchBuilder.append`.
     """
     # Compat mode must not fuse anything, ever. `merge_strategy` has already
     # had the final say there, and gffutils' own `merge` requires all eight
@@ -929,13 +1128,8 @@ def resolve_multipart(con, options, autoinc: dict, has_spatial: bool) -> int:
     if not runs:
         return 0
 
-    fuse: list[str] = []
-    conflicts: list[str] = []
-    for raw_id, _n, _first_line, *distinct_counts in runs:
-        if all(c == 1 for c in distinct_counts):
-            fuse.append(raw_id)
-        else:
-            conflicts.append(raw_id)
+    fuse = [raw_id for raw_id, _n, _first_line, fusable in runs if fusable]
+    conflicts = [raw_id for raw_id, _n, _first_line, fusable in runs if not fusable]
 
     if conflicts and options.on_multipart_conflict == "error":
         raw_id = conflicts[0]
@@ -947,24 +1141,43 @@ def resolve_multipart(con, options, autoinc: dict, has_spatial: bool) -> int:
         )
 
     conflict_rows: list[tuple] = []
-    for raw_id in conflicts:
-        detail = _describe_conflict(con, raw_id)
-        n_new = _split_conflicting_run(con, raw_id, autoinc)
-        conflict_rows.append((raw_id, raw_id, "strict_split", None, detail))
-        _log.info("split %d conflicting id group(s) for %r: %s", n_new, raw_id, detail)
-
-    # Splitting reshuffles the groups: some become singletons, and the ones
-    # that remain runs may now satisfy the predicate. Re-derive both.
     if conflicts:
-        _canonicalize_surrogates(con)
-        fuse = [
-            raw_id
-            for raw_id, _n, _fl, *counts in _multipart_runs(con)
-            if all(c == 1 for c in counts)
-        ]
+        if not attributes_filed_by_line:
+            _file_attributes_by_line(con, conflicts)
+        regrouped = list(conflicts)
+        for raw_id in conflicts:
+            detail = _describe_conflict(con, raw_id)
+            new_ids = _split_conflicting_run(con, raw_id, autoinc)
+            regrouped.extend(new_ids)
+            conflict_rows.append((raw_id, raw_id, "strict_split", None, detail))
+            _log.info("split %d conflicting id group(s) for %r: %s", len(new_ids), raw_id, detail)
 
+        # Splitting reshuffles the groups: some become singletons, and the ones
+        # that remain runs may now satisfy the predicate. Re-derive both.
+        _canonicalize_surrogates(con)
+        if not attributes_filed_by_line:
+            _file_attributes_by_segment(con, regrouped)
+        fuse = [raw_id for raw_id, _n, _fl, fusable in _multipart_runs(con) if fusable]
+
+    if attributes_filed_by_line and fuse:
+        _file_attributes_by_segment(con, fuse)
     n_fused = _fuse_multipart(con, fuse, has_spatial) if fuse else 0
-    conflict_rows.extend((raw_id, raw_id, "multipart", None, None) for raw_id in fuse)
+    # A fused run resolves to the row fusion kept: its `raw_id` after ingest,
+    # but not always in a coalesced v1 database (see
+    # `_file_attributes_by_segment`). Recording the `raw_id` there named a
+    # feature fusion had just deleted.
+    kept = (
+        dict(
+            con.execute(
+                "SELECT raw_id, id FROM features WHERE n_segments > 1 AND id <> raw_id"
+            ).fetchall()
+        )
+        if fuse
+        else {}
+    )
+    conflict_rows.extend(
+        (raw_id, kept.get(raw_id, raw_id), "multipart", None, None) for raw_id in fuse
+    )
     _record_id_conflicts(con, conflict_rows)
 
     # A surrogate id is an internal artifact of loading duplicates under a
@@ -1319,8 +1532,6 @@ def _resolve_deferred_duplicates(con, deferred, options, autoinc, builder, seqid
 
     Returns the (original_id, new_id) pairs to record in `duplicates`.
     """
-    if not deferred:
-        return []
     ids = list(dict.fromkeys(fid for fid, _feat, _order in deferred))
 
     if options.merge_strategy == "replace":
@@ -1640,7 +1851,9 @@ def _build_database(
     # scratch path it will rename from. Existence and `force` are decided
     # there, so that an ingest which fails never touches the real target.
     clock = _StageClock()
-    con = duckdb.connect(dbfn)
+    # The one place a database file is created, so the one place its storage
+    # format is chosen: portable under DuckDB 2 unless `pragmas` says otherwise.
+    con = _create_database(dbfn, options.pragmas)
     _apply_pragmas(con, options.pragmas)
     budget = _MemoryBudget(con, dbfn, options.pragmas)
     con.execute(DDL)
@@ -1663,6 +1876,7 @@ def _build_database(
         force_gff=options.force_gff,
         validation=options.resolved_mode.validation,
         strict=options.resolved_mode.raises,
+        _keep_spaces=options.keep_spaces,
     )
     seqid_to_y: dict = {}
     builder = _ArrowBatchBuilder(seqid_to_y, has_spatial=has_spatial)
@@ -1709,7 +1923,7 @@ def _build_database(
         producer = it.producer
         logged = 0
         while (batch := producer.next_batch()) is not None:
-            feats, attrs = _tables_from_producer(batch)
+            feats, attrs = _tables_from_producer(batch, fuse=fuse_multipart)
             t0 = time.perf_counter()
             _insert_batch(con, feats, attrs, has_spatial)
             append_seconds += time.perf_counter() - t0
@@ -1772,6 +1986,7 @@ def _build_database(
         # `seen_ids` already had to know, it just recorded a bare `True`.
         raw_id = fid
         occ = seen_ids.get(fid, 0)
+        seg_idx = 0
 
         if occ:
             if fuse_multipart:
@@ -1783,6 +1998,7 @@ def _build_database(
                 # renamed (split), so polluting the `autoincrements` table with
                 # counters that get undone would misinform a later `update()`.
                 fid = _surrogate_id(raw_id, occ)
+                seg_idx = occ
             elif strategy == "error":
                 raise DuplicateIDError(f"Duplicate ID {fid}")
             elif strategy == "warning":
@@ -1817,7 +2033,7 @@ def _build_database(
         seen_ids[raw_id] = occ + 1
         if fid != raw_id:
             seen_ids[fid] = 1
-        builder.append(fid, feat, file_order, raw_id, occ, origin)
+        builder.append(fid, feat, file_order, raw_id, occ, origin, seg_idx=seg_idx)
         if len(builder) >= batch_size:
             t0 = time.perf_counter()
             builder.flush_into(con)
@@ -1842,6 +2058,26 @@ def _build_database(
     append_seconds += time.perf_counter() - t0
     clock.mark("parse", less=append_seconds)
     clock.add("append", append_seconds)
+
+    # Multipart resolution, BEFORE edges, GTF synthesis and the
+    # `autoincrements` write: edges and the closure are then built once against
+    # final logical ids and never need rewriting, synthesized rows are never
+    # duplicate candidates, and a `split` resolution's renames are reflected in
+    # the counters that get persisted below.
+    #
+    # And before the primary key. Fusion deletes and rewrites `features` rows,
+    # and with the key in place every change also updated its index: most of
+    # fusion's time (GENCODE chr1-3: 22 s of 31 on DuckDB 1.5; DuckDB 2 paid
+    # it at COMMIT). Fusion relies on unique ids, so the uniqueness the key
+    # would check first is checked first, and fails with the key's error.
+    n_multipart = 0
+    if fuse_multipart:
+        budget.checkpoint()
+        budget.run(_check_ids_unique, con)
+        n_multipart = budget.stage(
+            lambda: resolve_multipart(con, options, autoinc, has_spatial), autoinc
+        )
+        clock.mark("multipart")
 
     # Before anything looks a feature up by id: the merge/replace pass below
     # does, row by row.
@@ -1877,16 +2113,6 @@ def _build_database(
         )
         con.unregister("__staging_dups")
     clock.mark("duplicates")
-
-    # Multipart resolution, BEFORE edges, GTF synthesis and the
-    # `autoincrements` write: edges and the closure are then built once against
-    # final logical ids and never need rewriting, synthesized rows are never
-    # duplicate candidates, and a `split` resolution's renames are reflected in
-    # the counters that get persisted below.
-    n_multipart = budget.stage(
-        lambda: resolve_multipart(con, options, autoinc, has_spatial), autoinc
-    )
-    clock.mark("multipart")
 
     # Before GTF synthesis: the post-synthesis patch below reads this table to
     # stamp a synthesized row's seqid_y and bbox.
@@ -2017,6 +2243,11 @@ def _build_database(
     # returned by `region()`, with nothing raised anywhere. Compat mode does
     # not run this: it exists to load whatever gffutils loads, and several of
     # these invariants describe structure a tolerated file will not have.
+    #
+    # With DuckDB's own memory limit: the budget exists for the steps that
+    # write, and validation only reads. Under 512 MiB its checks spilled --
+    # GENCODE's took 33 s rather than 5, and INV-6 could not run at all.
+    budget.release()
     if validate and options.resolved_mode.validation == VALIDATION_NCBI:
         from gffbase.validate import validate_db
 
@@ -2027,7 +2258,6 @@ def _build_database(
     n_attributes = scalar(con, "SELECT COUNT(*) FROM attributes")
     n_edges = scalar(con, "SELECT COUNT(*) FROM edges")
     n_closure = scalar(con, "SELECT COUNT(*) FROM closure")
-    budget.release()
     clock.mark("stats")
     if report:
         _log.info(
@@ -2070,11 +2300,26 @@ def _add_features_primary_key(con) -> None:
     try:
         con.execute(FEATURES_PRIMARY_KEY)
     except duckdb.ConstraintException as exc:
-        row = fetch_one(
-            con,
-            "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1",
-        )
-        raise DuplicateIDError(f"Duplicate ID {row[0] if row else '?'}") from exc
+        raise DuplicateIDError(f"Duplicate ID {_first_duplicate_id(con)}") from exc
+
+
+def _check_ids_unique(con) -> None:
+    """Fail as `_add_features_primary_key` would, without building the key.
+
+    For strict mode, which fuses before the key exists: fusion finds rows by
+    id, and a duplicated id would have it delete every row holding it.
+    """
+    if scalar(con, "SELECT COUNT(*) - COUNT(DISTINCT id) FROM features"):
+        raise DuplicateIDError(f"Duplicate ID {_first_duplicate_id(con)}")
+
+
+def _first_duplicate_id(con) -> str:
+    """The duplicated id appearing first in the file, or '?'."""
+    row = fetch_one(
+        con,
+        "SELECT id FROM features GROUP BY id HAVING count(*) > 1 ORDER BY min(file_order) LIMIT 1",
+    )
+    return row[0] if row else "?"
 
 
 def _infer_gtf_parents(
@@ -2236,9 +2481,10 @@ class _MemoryBudget:
     limit doubled, up to DuckDB's own default: the primary key over FlyBase's
     31.8 M ids needs about 2 GB, so a fixed limit small enough for GENCODE
     would fail there. Only steps that leave nothing behind when they fail go
-    through `run`. Inactive for an in-memory database -- its tables cannot be
-    evicted, so a limit below their size can only fail -- and when `pragmas`
-    sets `memory_limit`: the caller has decided. `release` hands the
+    through `run`. Inactive for an in-memory database -- a limit below its
+    size would only push its own tables out to temporary files, which DuckDB
+    does for in-memory tables as for any other -- and when `pragmas` sets
+    `memory_limit`: the caller has decided. `release` hands the
     connection back with DuckDB's own limit, for the queries that follow.
     """
 
@@ -2419,7 +2665,11 @@ class _MemoryBudget:
 
     def release(self) -> None:
         if self.active:
-            self.con.execute("RESET memory_limit")
+            # SET, not RESET: DuckDB 1.x's RESET memory_limit reports the
+            # default but leaves the last limit in force (DuckDB 2 applies
+            # it), so validation, the stats and the checkpoint at close ran
+            # at the budget's limit -- GENCODE's INV-15a took 21 s, not 1.
+            self._set(self.ceiling)
             self.con.execute("RESET checkpoint_threshold")
 
 
@@ -2431,7 +2681,8 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection, pragmas: dict | None = None):
     memory -- `pragmas={"memory_limit": "2GB"}` -- could not work: the
     ingest itself ran with DuckDB's default of 80% of RAM. Applied last, so an
     explicit `threads` wins over `GFFBASE_THREADS`. SQLite-only names are
-    skipped, as `FeatureDB.set_pragmas` skips them.
+    skipped, as `FeatureDB.set_pragmas` skips them, and so is the storage
+    format, which `_dbutil.create` has already applied while creating the file.
     """
     # DuckDB's defaults are kept except for threads: `default_threads()`
     # unless `pragmas` says otherwise.
@@ -2449,7 +2700,10 @@ def _apply_pragmas(con: duckdb.DuckDBPyConnection, pragmas: dict | None = None):
     except duckdb.Error:
         pass
     if pragmas:
-        apply_settings(con, pragmas)
+        apply_settings(
+            con,
+            {key: value for key, value in pragmas.items() if str(key).lower() != STORAGE_SETTING},
+        )
 
 
 def _name_bare_gtf_parent(feat, options) -> None:
@@ -2483,7 +2737,9 @@ def _effective_gtf_subfeature(con, subfeature: str, options) -> str:
     does have CDS rows, as gene predictors write (AUGUSTUS without UTRs,
     GeneMark). gffutils infers nothing from such a file, so every CDS stays an
     orphan; gffbase infers the transcripts from the CDS rows instead. Only the
-    default is overridden: an explicit `gtf_subfeature` is honoured as given.
+    default is overridden: a `gtf_subfeature` other than `"exon"` is honoured
+    as given. An explicit `"exon"` cannot be told from the default, so it
+    gets the CDS fallback too.
     """
     if subfeature != "exon" or options.gtf_subfeature != "exon":
         return subfeature
@@ -2648,7 +2904,7 @@ def _write_meta(
     *,
     rtree_built: bool = False,
     max_depth: int = DEFAULT_MAX_DEPTH,
-    resolved_mode: ResolvedMode | None = None,
+    resolved_mode: ResolvedMode,
 ):
     import json
 
@@ -2658,7 +2914,7 @@ def _write_meta(
     # How many features were built from more than one input line. Stored rather
     # than computed per query because it gates whether the query builders emit
     # the segment-overlap conjunct at all: at zero -- the case for every GTF
-    # corpus, all of GENCODE, and every database migrated from v1 -- they emit
+    # and every compat-mode build, and a database migrated from v1 -- they emit
     # SQL byte-identical to v1 and the segment machinery costs nothing.
     n_multipart = scalar(con, "SELECT COUNT(*) FROM features WHERE n_segments > 1")
     rows = [
@@ -2670,19 +2926,19 @@ def _write_meta(
         ("closure_max_depth", str(closure_max_depth)),
         ("n_multipart", str(int(n_multipart))),
     ]
-    if resolved_mode is not None:
-        # How this database was BUILT. Nothing recorded it before, so a file on
-        # disk could not say whether it had been through the compat or the
-        # strict pipeline -- which matters for reproducibility, for reading a
-        # validation report, and for the derived-feature `source` string, which
-        # differs by mode. `meta` is key/value, so this is additive and needs no
-        # schema version bump; a database written before this lands simply has
-        # no `mode` key and reads back as `compat`, which is what it was.
-        rows.extend(
-            [
-                ("mode", resolved_mode.mode),
-                ("validation", resolved_mode.validation),
-                ("on_error", resolved_mode.on_error),
-            ]
-        )
+    # How this database was BUILT. Nothing recorded it before, so a file on
+    # disk could not say whether it had been through the compat or the strict
+    # pipeline -- which matters for reproducibility, for reading a validation
+    # report, and for the derived-feature `source` string, which differs by
+    # mode. `meta` is key/value, so this is additive and needs no schema
+    # version bump; a database written before this lands simply has no `mode`
+    # key and reads back as `compat`, which is what it was.
+    rows.extend(
+        [
+            ("mode", resolved_mode.mode),
+            ("validation", resolved_mode.validation),
+            ("on_error", resolved_mode.on_error),
+            SPACED_SEMICOLONS,
+        ]
+    )
     con.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", rows)

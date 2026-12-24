@@ -185,3 +185,16 @@ def test_nothing_is_recorded_when_the_spec_changes_nothing(tmp_path):
     assert db.conn.execute(
         "SELECT COUNT(*) FROM id_conflicts WHERE kind = 'synthesized_id_spec'"
     ).fetchone() == (0,)
+
+
+def test_a_custom_spec_that_lands_on_the_same_ids_renames_nothing(tmp_path):
+    """A spec naming `gene_name` takes the slower path; where each gene's
+    name is its id, that path finds nothing to rename."""
+    src = tmp_path / "in.gtf"
+    src.write_text(GTF.replace('gene_name "ALPHA"', 'gene_name "G1"'))
+    spec = {"gene": "gene_name", "transcript": "transcript_id"}
+    assert IngestOptions(id_spec=spec).synthesized_ids_need_resolving("gtf")
+    custom = create_db(str(src), ":memory:", merge_strategy="create_unique", id_spec=spec)
+    default = create_db(str(src), ":memory:", merge_strategy="create_unique")
+    assert (_features(custom), _edges(custom)) == (_features(default), _edges(default))
+    assert custom.conn.execute("SELECT count(*) FROM id_conflicts").fetchone()[0] == 0

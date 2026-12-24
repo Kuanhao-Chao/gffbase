@@ -163,3 +163,62 @@ def test_str_of_the_view_is_the_line_as_edited():
     create_db(GFF.splitlines()[0] + "\n", ":memory:", from_string=True, transform=record)
     assert lines[0] == "chr1\tt\tgene\t1\t100\t.\t+\t.\tID=g1;Name=a"
     assert lines[1] == "chr1\tt\tgene\t1\t100\t.\t+\t.\tID=g1;Name=b"
+
+
+def test_a_transform_returning_true_keeps_the_record_as_it_is():
+    kept = create_db(GFF, ":memory:", from_string=True, transform=lambda f: True)
+    plain = create_db(GFF, ":memory:", from_string=True)
+    assert [str(f) for f in kept.all_features()] == [str(f) for f in plain.all_features()]
+
+
+@pytest.mark.parametrize(("returned", "name"), [({"ID": "g1"}, "dict"), ("g1", "str"), (7, "int")])
+def test_a_transform_returning_anything_else_is_a_type_error(returned, name):
+    with pytest.raises(TypeError, match=rf"transform returned a {name}\. Return the feature"):
+        create_db(GFF, ":memory:", from_string=True, transform=lambda f: returned)
+
+
+def test_a_ported_transform_that_builds_a_gffutils_feature_is_told_so():
+    """It used to fail further on, with an AttributeError naming an internal
+    field."""
+    gffutils_feature = pytest.importorskip("gffutils.feature")
+
+    def build(f):
+        return gffutils_feature.Feature(
+            seqid=f.seqid, featuretype=f.featuretype, start=f.start, end=f.end
+        )
+
+    with pytest.raises(TypeError, match=r"transform returned a gffutils\.feature\.Feature\."):
+        create_db(GFF, ":memory:", from_string=True, transform=build)
+
+
+def test_a_transform_may_replace_the_attributes_whole():
+    """`f.attributes = {...}` as well as edits to it; an `f.id` set here is
+    read back but, as in gffutils, the stored id still comes from `id_spec`."""
+
+    def replace(f):
+        f.attributes = {"ID": [f.attributes["ID"][0]], "Note": "fresh"}
+        f.id = "ignored"
+        assert f.id == "ignored"
+        return f
+
+    db = create_db(GFF, ":memory:", from_string=True, transform=replace)
+    assert dict(db["g1"].attributes) == {"ID": ["g1"], "Note": ["fresh"]}
+    assert "ignored" not in db
+
+
+def test_attributes_assigned_before_they_are_read_still_count_as_an_edit():
+    """The first read takes the snapshot an edit is compared with. A
+    transform that assigns before it reads takes it at the assignment, so the
+    new mapping is still written back."""
+
+    def assign(f):
+        f.attributes = {"ID": ["solo"], "Note": ["set"]}
+        return f
+
+    db = create_db(
+        "chr1\tt\tgene\t1\t9\t.\t+\t.\tID=solo;Note=old\n",
+        ":memory:",
+        from_string=True,
+        transform=assign,
+    )
+    assert dict(db["solo"].attributes) == {"ID": ["solo"], "Note": ["set"]}

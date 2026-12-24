@@ -33,7 +33,7 @@ def _pybedtools():
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError(
             "pybedtools is required for gffbase.pybedtools_integration; "
-            "install it with `pip install gffbase[pybedtools]` or `pip install pybedtools`"
+            "install it with `pip install 'gffbase[pybedtools]'` or `pip install pybedtools`"
         ) from exc
     return pybedtools
 

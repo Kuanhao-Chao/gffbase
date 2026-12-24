@@ -47,7 +47,17 @@ use validate::{GffError, ValidationProfile};
 // Phase 16: descriptive parser errors. Subclassing `PyValueError` keeps
 // legacy `pytest.raises(ValueError)` calls working while letting users
 // catch the more specific `GFFFormatError` for rich line-numbered context.
-create_exception!(_native, GFFFormatError, PyValueError);
+//
+// The module has to be the path Python imports it from: pickle looks the class
+// up there when a worker process hands the error back.
+create_exception!(
+    gffbase._native,
+    GFFFormatError,
+    PyValueError,
+    "A line of a GFF3 or GTF file breaks the format.\n\n\
+     ``line_no`` is the line, ``kind`` a short name for the problem, such as\n\
+     ``InvalidCoordinate``, and ``message`` describes it. A ``ValueError``."
+);
 
 /// Convert a structured `GffError` into a Python `GFFFormatError` with
 /// `.line_no`, `.kind`, and `.message` attributes attached on the
@@ -109,7 +119,7 @@ fn open_error(py: Python<'_>, path: &str, e: OpenError) -> PyErr {
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, checklines=10, force_dialect_check=false, force_gff=false, strict=true, validation="ncbi", ignore_url_escape_characters=false))]
+#[pyo3(signature = (path, checklines=10, force_dialect_check=false, force_gff=false, strict=true, validation="ncbi", ignore_url_escape_characters=false, keep_spaces=false))]
 // Keep the established Python-callable arguments flat; grouping them would
 // change PyO3's public API solely to satisfy an internal lint.
 #[allow(clippy::too_many_arguments)]
@@ -122,6 +132,7 @@ fn parse_file(
     strict: bool,
     validation: &str,
     ignore_url_escape_characters: bool,
+    keep_spaces: bool,
 ) -> PyResult<Py<PyAny>> {
     let opts = ParseOptions {
         checklines,
@@ -130,6 +141,7 @@ fn parse_file(
         strict,
         profile: parse_profile(validation)?,
         decode_url_escapes: !ignore_url_escape_characters,
+        keep_spaces,
     };
     let source = FileSource::open(path).map_err(|e| open_error(py, path, e))?;
     let iter = RecordIter::new(source, opts)
@@ -140,7 +152,7 @@ fn parse_file(
 
 /// Parse an in-memory byte buffer. Yields one tuple per feature.
 #[pyfunction]
-#[pyo3(signature = (data, checklines=10, force_dialect_check=false, force_gff=false, strict=true, validation="ncbi", ignore_url_escape_characters=false))]
+#[pyo3(signature = (data, checklines=10, force_dialect_check=false, force_gff=false, strict=true, validation="ncbi", ignore_url_escape_characters=false, keep_spaces=false))]
 // See `parse_file`: this is a public PyO3 signature, not an internal API.
 #[allow(clippy::too_many_arguments)]
 fn parse_bytes(
@@ -152,6 +164,7 @@ fn parse_bytes(
     strict: bool,
     validation: &str,
     ignore_url_escape_characters: bool,
+    keep_spaces: bool,
 ) -> PyResult<Py<PyAny>> {
     let opts = ParseOptions {
         checklines,
@@ -160,6 +173,7 @@ fn parse_bytes(
         strict,
         profile: parse_profile(validation)?,
         decode_url_escapes: !ignore_url_escape_characters,
+        keep_spaces,
     };
     let source = FileSource::from_bytes(data.to_vec())
         .map_err(|e| PyValueError::new_err(format!("parser error: {}", e)))?;
@@ -184,6 +198,7 @@ fn detect_dialect(py: Python<'_>, path: &str, checklines: usize) -> PyResult<Py<
         strict: false,
         profile: ValidationProfile::Gffutils,
         decode_url_escapes: true,
+        keep_spaces: false,
     };
     let iter = RecordIter::new(source, opts)
         .map_err(|e| PyValueError::new_err(format!("parser error: {}", e)))?;

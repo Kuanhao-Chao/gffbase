@@ -40,6 +40,7 @@ import lzma
 import math
 import os
 import platform
+import random
 import re
 import shutil
 import stat
@@ -89,7 +90,8 @@ LEGACY_DB = OUT / "gencode-gff3_legacy.sqlite"
 SCHEMA_VERSION = "3"
 #: The build whose measurements are published, not the package version: the
 #: evidence gate pins every published row to it, and the Linux run measured
-#: 0.3.0. Bump it only together with a new measured run.
+#: 0.3.0. Bump it only together with a new measured run; a run of another build
+#: names it with `measure_candidate`.
 _CANDIDATE_VERSION = "0.3.0"
 _COMPARATOR_VERSION = "0.14"
 _MAX_CANDIDATE_WHEEL_BYTES = 256 << 20
@@ -303,6 +305,45 @@ def configure_duckdb_connection(con, threads: int) -> None:
     if threads < 1:
         raise ValueError("threads must be >= 1")
     con.execute(f"PRAGMA threads = {int(threads)}")
+
+
+#: Fixed so region sampling is reproducible, and recorded in the results file so
+#: that a reader can tell which runs sampled the same regions.
+REGION_SEED = 20260501
+
+
+def sample_regions(
+    db_path, n: int = 5000, seed: int = REGION_SEED, *, threads: int = 1
+) -> list[tuple[str, int, int]]:
+    """`n` regions of 1 to 5 kb, each within the span its sequence's features cover.
+
+    Only sequences with more than 50 features and at least 5 kb are sampled.
+    They are taken in name order: DuckDB returns groups in no fixed order, and
+    the seed picks from this list by position.
+    """
+    import duckdb
+
+    con = duckdb.connect(str(db_path), read_only=True)
+    try:
+        configure_duckdb_connection(con, threads)
+        spans = con.execute(
+            """
+            SELECT seqid, MIN(start) AS lo, MAX("end") AS hi FROM features GROUP BY seqid
+            HAVING COUNT(*) > 50 AND MAX("end") - MIN(start) >= 5000
+            ORDER BY seqid
+            """
+        ).fetchall()
+    finally:
+        con.close()
+    if not spans:
+        return []
+    rng = random.Random(seed)
+    regions = []
+    for _ in range(n):
+        seqid, lo, hi = rng.choice(spans)
+        start = rng.randint(lo, hi - 5_000)
+        regions.append((seqid, start, start + rng.randint(1_000, 5_000)))
+    return regions
 
 
 def _installed_gffbase() -> dict:
@@ -731,6 +772,18 @@ def _candidate_wheel_artifact(install: dict) -> dict:
         "wheel_tags": wheel_tags,
         "native": {"member": native_member, "sha256": native_sha256},
     }
+
+
+def measure_candidate(version: str) -> None:
+    """Expect the build `version` in this process, whatever build is published.
+
+    For the run that measures a new release. The published tables stay tied to
+    `_CANDIDATE_VERSION` as committed until that run's results replace them.
+    """
+    global _CANDIDATE_VERSION
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
+        raise ValueError(f"a candidate version is MAJOR.MINOR.PATCH, not {version!r}")
+    _CANDIDATE_VERSION = version
 
 
 def environment(*, benchmark_controls: dict[str, str] | None = None) -> dict:
@@ -1968,7 +2021,7 @@ def _validation_warning_is_valid(value: object) -> bool:
 def _python_runtime_version(value: object) -> tuple[int, int] | None:
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"3\.(10|11|12|13|14)\.(?:0|[1-9]\d*)", value)
+    match = re.fullmatch(r"3\.(11|12|13|14|15)\.(?:0|[1-9]\d*)", value)
     if not match:
         return None
     return 3, int(match.group(1))
@@ -2178,7 +2231,11 @@ def _artifact_matches_runtime(
     python_tag, abi_tag, platform_tag = filename_tags
     runtime_tag = f"cp{runtime[0]}{runtime[1]}"
     if abi_tag == "abi3":
-        python_abi_matches = python_tag == "cp310" and runtime >= (3, 10)
+        # An abi3 wheel tagged cp3N runs on CPython 3.N and later: 0.3.x wheels
+        # are cp310 -- the published measurements came from one -- and 0.4.0's
+        # are cp311.
+        floor = re.fullmatch(r"cp3(1\d)", python_tag)
+        python_abi_matches = floor is not None and runtime >= (3, int(floor.group(1)))
     else:
         python_abi_matches = python_tag == runtime_tag and abi_tag == runtime_tag
     if not python_abi_matches or _wheel_platform_identity(platform_tag) != platform_identity:

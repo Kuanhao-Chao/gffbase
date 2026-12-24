@@ -116,14 +116,42 @@ def test_parsed_feature_is_constructible_on_this_interpreter():
     assert pf.stop == 10
 
 
-def test_parsed_feature_uses_slots_where_available():
-    """3.10+ keeps the per-record memory saving; 3.9 does not get it.
+def test_parsed_feature_uses_slots():
+    """`ParsedFeature` is instantiated once per parsed line, so losing
+    `__slots__` would be a real regression. Every supported Python has
+    `dataclass(slots=True)`."""
+    assert hasattr(gffbase.ParsedFeature, "__slots__")
 
-    `ParsedFeature` is instantiated once per parsed line, so losing `__slots__`
-    on the interpreters that support it would be a real regression.
-    """
-    has_slots = hasattr(gffbase.ParsedFeature, "__slots__")
-    assert has_slots == (sys.version_info >= (3, 10))
+
+#: The oldest supported Python. Python 3.10 reached end of life on 2026-10-01,
+#: and DuckDB 2 and PyArrow 26 already need 3.11, so 0.4.0 starts there.
+PYTHON_FLOOR = (3, 11)
+
+
+def test_every_statement_of_the_python_floor_agrees():
+    """The 0.1.0 showstopper above was two statements of the floor that
+    disagreed: `requires-python` said 3.9 while the code needed 3.10. The floor
+    is written in six places -- what pip reads, the classifiers, the wheels'
+    stable-ABI tag, the type checker, the linter and the release inspector --
+    and every one of them must say the same thing."""
+    import re
+    import tomllib
+
+    major, minor = PYTHON_FLOOR
+    pyproject = tomllib.loads(_read("pyproject.toml"))
+    assert pyproject["project"]["requires-python"] == f">={major}.{minor}"
+    classified = sorted(
+        tuple(int(part) for part in match.group(1).split("."))
+        for classifier in pyproject["project"]["classifiers"]
+        if (match := re.fullmatch(r"Programming Language :: Python :: (3\.\d+)", classifier))
+    )
+    assert classified[0] == PYTHON_FLOOR, f"lowest classifier is {classified[0]}"
+    assert pyproject["tool"]["mypy"]["python_version"] == f"{major}.{minor}"
+    assert pyproject["tool"]["ruff"]["target-version"] == f"py{major}{minor}"
+    assert f'"abi3-py{major}{minor}"' in _read("rust/Cargo.toml"), "pyo3 abi3 floor"
+    inspector = _read("tools/release_artifacts.py")
+    assert f'"cp{major}{minor}"' in inspector, "release inspector wheel tag"
+    assert f'">={major}.{minor}"' in inspector, "release inspector Requires-Python"
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +257,7 @@ def test_the_release_version_is_canonical_and_stable():
     from packaging.version import Version
 
     version = Version(gffbase.__version__)
-    assert str(version) == gffbase.__version__ == "0.3.1"
+    assert str(version) == gffbase.__version__ == "0.4.0"
     assert not version.is_prerelease and not version.is_devrelease
 
 
@@ -638,8 +666,8 @@ def test_the_disk_and_rss_ranges_in_prose_match_the_measurements():
     gffbase_rss = [c["gffbase"]["peak_rss_mb"] / 1024 for c in corpora]
 
     ratio_claim = f"{min(ratios):.2f}× to {max(ratios):.2f}×"
-    rss_claim = f"{min(legacy_rss):.0f}–{max(legacy_rss):.0f} MB"
-    gb_claim = f"{min(gffbase_rss):.1f}–{max(gffbase_rss):.1f} GB"
+    rss_claim = f"{min(legacy_rss):.0f} to {max(legacy_rss):.0f} MB"
+    gb_claim = f"{min(gffbase_rss):.1f} to {max(gffbase_rss):.1f} GB"
 
     expected = {
         "docs/source/content/faq.rst": [ratio_claim],
@@ -972,10 +1000,7 @@ def test_the_documented_parity_percentage_is_derivable():
     )
     # Only module-level symbols count: an excluded class member (e.g.
     # `_FileIterator.open_function`) is a member of a symbol that is provided.
-    try:
-        import tomllib
-    except ModuleNotFoundError:  # pragma: no cover - 3.10 only
-        import tomli as tomllib
+    import tomllib
 
     symbols = {
         f"{modname.replace('gffutils', 'gffbase', 1)}.{sym}"
@@ -1420,3 +1445,124 @@ def test_every_coverage_exclusion_says_why():
             if "pragma: no cover" in line and not re.search(r"pragma: no cover\s*-\s*\S", line):
                 bare.append(f"{path.relative_to(REPO_ROOT)}:{number}")
     assert not bare, "coverage exclusions without a reason:\n  " + "\n  ".join(bare)
+
+
+def _markdown_headings(text: str) -> list[tuple[int, str]]:
+    """(level, text) for each ATX heading outside a code fence."""
+    import re
+
+    headings, fenced = [], False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced and (match := re.match(r"(#{1,6})\s+(.*)", line)):
+            headings.append((len(match.group(1)), match.group(2)))
+    return headings
+
+
+def _rst_headings(text: str) -> list[tuple[int, str]]:
+    """(level, text) for each section title, levels in order of first use."""
+    import re
+
+    rule = re.compile(r"([=\-~^\"'`#*+])\1{2,}")
+    lines = text.splitlines()
+    styles: list[tuple[str, bool]] = []
+    headings = []
+    for index in range(1, len(lines)):
+        title, underline = lines[index - 1].strip(), lines[index].strip()
+        if not title or rule.fullmatch(title) or not rule.fullmatch(underline):
+            continue
+        overline = index >= 2 and lines[index - 2].strip() == underline
+        style = (underline[0], overline)
+        if style not in styles:
+            styles.append(style)
+        headings.append((styles.index(style) + 1, title))
+    return headings
+
+
+def _plain_heading(text: str) -> str:
+    """A heading without its inline-code markup or repeated spaces."""
+    return " ".join(text.replace("`", "").split())
+
+
+@pytest.mark.parametrize(
+    ("markdown", "rst"),
+    [
+        ("MIGRATION.md", "docs/source/content/migration.rst"),
+        ("CONTRIBUTING.md", "docs/source/content/contributing.rst"),
+        ("SECURITY.md", "docs/source/content/security.rst"),
+    ],
+)
+def test_the_mirrored_pages_keep_the_same_sections(markdown, rst):
+    """GitHub shows the Markdown file, the docs site its `.rst` copy, and both
+    are edited by hand. Same headings, at the same levels, in the same order:
+    a section added to one or renamed in one shows up here. (The changelogs
+    have their own, stricter check.)"""
+    _require_checkout_tree("docs")
+    ours = [(level, _plain_heading(t)) for level, t in _markdown_headings(_read(markdown))]
+    theirs = [(level, _plain_heading(t)) for level, t in _rst_headings(_read(rst))]
+    assert ours, f"no headings found in {markdown}"
+    assert ours == theirs, f"{markdown} and {rst} have different sections"
+
+
+def _create_tables(sql: str) -> dict[str, list[tuple[str, str]]]:
+    """{table: [(column, definition), ...]} for each CREATE TABLE in `sql`.
+
+    Comments are dropped and spacing and case normalised, so the definition is
+    the type plus whatever NOT NULL, DEFAULT or PRIMARY KEY follows it.
+    """
+    import re
+
+    tables = {}
+    pattern = r"CREATE TABLE(?: IF NOT EXISTS)?\s+(\w+)\s*\((.*?)\n\s*\);"
+    for match in re.finditer(pattern, sql, re.S):
+        columns = []
+        for line in match.group(2).splitlines():
+            line = line.split("--", 1)[0].strip().rstrip(",").strip()
+            if line:
+                name, _, definition = line.partition(" ")
+                columns.append((name.strip('"'), " ".join(definition.upper().split())))
+        tables[match.group(1)] = columns
+    return tables
+
+
+def _sql_blocks(rst: str) -> str:
+    """The text of every `.. code-block:: sql` in an rst page, dedented."""
+    import textwrap
+
+    blocks, lines = [], rst.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() != ".. code-block:: sql":
+            continue
+        body = []
+        for following in lines[index + 1 :]:
+            if following.strip() and not following.startswith((" ", "\t")):
+                break
+            body.append(following)
+        blocks.append(textwrap.dedent("\n".join(body)))
+    return "\n".join(blocks)
+
+
+def test_the_schema_page_shows_the_tables_and_view_the_code_creates():
+    """`schema_v2.rst` prints DDL for the tables v2 added or changed, and the
+    view every physical-level reader uses. Each must be what `schema.py`
+    creates: column for column, in order, with the same type, NOT NULL and
+    default. A reader indexing a `SELECT *` row goes by that order."""
+    _require_checkout_tree("docs")
+    import re
+
+    from gffbase import schema
+
+    page = _sql_blocks(_read("docs/source/content/schema_v2.rst"))
+    shown = _create_tables(page)
+    created = _create_tables(schema.DDL)
+    assert {"features", "segments", "attributes"} <= set(shown)
+    for table, columns in shown.items():
+        assert columns == created.get(table), f"schema_v2.rst shows {table} unlike schema.DDL"
+
+    def view(sql: str) -> str:
+        match = re.search(r"CREATE OR REPLACE VIEW segments_all AS.*?;", sql, re.S)
+        assert match, "no segments_all view"
+        return " ".join(match.group(0).split())
+
+    assert view(page) == view(schema.SEGMENTS_ALL_VIEW)

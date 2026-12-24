@@ -126,6 +126,15 @@ reason = """Honours `level`. The oracle accepts the argument and never passes it
 
 [[deviation]]
 kind = "symbol"
+name = "gffbase.interface.FeatureDB.children"
+status = "intentional"
+reason = """Reaches every depth when `level` is not given, and so does `parents`.
+The oracle records relations for two levels of a GFF3 file and returns no more,
+so in a hierarchy deeper than gene, transcript and exon it leaves features out.
+Pinned by `test_children_and_parents_reach_below_two_levels`."""
+
+[[deviation]]
+kind = "symbol"
 name = "gffbase.interface.FeatureDB.create_splice_sites"
 status = "intentional"
 reason = """Works on files where the oracle raises KeyError (intro_docs_example.gff,
@@ -295,7 +304,18 @@ attribute-key deviation showing through, not a bed12 difference. Pinned by
 The span validation is NOT a deviation: gffbase now raises the oracle's exact
 message when the blocks do not reach the feature's bounds, because BED12
 cannot represent that and the oracle is right to refuse. Pinned by
-`test_bed12_refuses_blocks_that_do_not_span_the_feature`."""
+`test_bed12_refuses_blocks_that_do_not_span_the_feature`.
+
+With `thin_featuretype`, gffbase makes the thick span the block bases no thin
+child covers. The oracle puts thickStart at the first thin row's end and
+thickEnd before the last thin row's start, which agrees only when there is one
+thin row at each end of the feature: a UTR on one side gives it an inverted
+span (thickEnd before thickStart), and a UTR split across exons, one row per
+exon in a GTF, puts the span inside the UTR. gffbase also gives thin rows that
+cover every block no thick part (thickStart = thickEnd = chromStart, the UCSC
+convention). Pinned by
+`test_bed12_thick_span_from_utrs_is_what_they_leave_uncovered` and
+`test_bed12_with_utrs_covering_every_base_has_no_thick_part`."""
 
 # ===========================================================================
 # EXCLUDED -- upstream implementation details with no downstream contract.

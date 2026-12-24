@@ -106,12 +106,13 @@ def test_merge_dialects_attribute_order_first_appearance():
 
 
 #: Fixtures that stay behind in `tests/data/`. `__pycache__` is generated,
-#: `v1/` is a schema-migration artifact and `duckdb2/` a database DuckDB 1.x
-#: cannot open -- test artifacts rather than examples -- and
+#: `v1/` is a schema-migration artifact, `duckdb2/` a database DuckDB 1.x
+#: cannot open and `releases/` databases from earlier releases -- test
+#: artifacts rather than examples -- and
 #: `attr_test_cases.py` is data wearing a `.py` extension -- inside the package
 #: it would become importable and land in mypy's and ruff's scope.
 UNSHIPPED_FIXTURES = {"upstream/attr_test_cases.py"}
-UNSHIPPED_FIXTURE_DIRS = {"__pycache__", "v1", "duckdb2"}
+UNSHIPPED_FIXTURE_DIRS = {"__pycache__", "v1", "duckdb2", "releases"}
 
 
 def _shipped_fixture_names() -> set[str]:
@@ -330,3 +331,14 @@ def test_example_filename_names_the_directory_it_searched():
     # The advice that no longer applies must not come back.
     assert "--no-binary" not in message
     assert "checkout" not in message
+
+
+def test_make_query_leaves_out_the_bin_list_for_a_wide_limit():
+    """Above 900 bins the IN list stops helping; the coordinates decide."""
+    from gffbase import helpers
+
+    narrow, _ = helpers.make_query([], limit=("chr1", 1, 1000))
+    wide, _ = helpers.make_query([], limit=("chr1", 1, 250_000_000))
+    assert "features.bin IN" in narrow
+    assert "features.bin IN" not in wide
+    assert "features.start <= ?" in wide

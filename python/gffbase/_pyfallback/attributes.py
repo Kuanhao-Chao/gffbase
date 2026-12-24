@@ -28,7 +28,7 @@ from gffbase.dialect import default_dialect
 
 
 def parse_attributes(
-    blob: str, *, compat_whole_value_quotes: bool = False
+    blob: str, *, compat_whole_value_quotes: bool = False, keep_spaces: bool = False
 ) -> tuple[list[tuple[str, str, int]], dict]:
     """Parse column 9, optionally emulating gffutils's quoted GFF3 quirk.
 
@@ -46,21 +46,29 @@ def parse_attributes(
 
     obs["leading semicolon"] = blob.lstrip().startswith(";")
     obs["trailing semicolon"] = blob.rstrip().endswith(";")
-    if "; " in blob:
-        obs["field separator"] = "; "
-    elif " ; " in blob:
+    # ` ; ` before `; `, as gffutils tests them: every ` ; ` column also
+    # contains `; `, so the other order never recorded the wider one.
+    if " ; " in blob:
         obs["field separator"] = " ; "
+    elif "; " in blob:
+        obs["field separator"] = "; "
     else:
         obs["field separator"] = ";"
 
     segments = _split_top_level_semicolons(blob, obs)
+    # `ID=g1 ; Name=x` spaces its semicolons, and gffutils splits on ` ; `:
+    # the space before each `;` is separator spelling, not the value's last
+    # byte. Kept, it named `g1 `. Compat only; strict keeps every byte, and
+    # `keep_spaces` reads as gffbase 0.3 did, for a database that 0.3 built.
+    spaced_semicolons = compat_whole_value_quotes and not keep_spaces and " ; " in blob
+    last = len(segments) - 1
 
     pairs: list[tuple[str, str, int]] = []
     keys_seen: dict[str, int] = {}
     order: list[str] = []
     detected_fmt = None
 
-    for raw_seg in segments:
+    for index, raw_seg in enumerate(segments):
         # Whitespace between attributes belongs to the separator, but GFF3
         # value bytes after ``=`` are data.  Trimming the whole segment made
         # ``Note= `` indistinguishable from ``Note=``.
@@ -82,9 +90,10 @@ def parse_attributes(
                 # ` g1 `. Strict keeps every byte.
                 eq = seg.find("=")
                 spaced_separator = eq > 0 and seg[eq - 1].isspace()
-                clean_val, was_quoted = _strip_whole_quotes(
-                    raw_val.strip(" ") if spaced_separator else raw_val
-                )
+                value = raw_val.strip(" ") if spaced_separator else raw_val
+                if spaced_semicolons and index < last and value.endswith(" "):
+                    value = value[:-1]
+                clean_val, was_quoted = _strip_whole_quotes(value)
             else:
                 clean_val, was_quoted = raw_val, False
         else:
@@ -109,7 +118,7 @@ def parse_attributes(
 
         decode = local_fmt == "gff3" and not constants.ignore_url_escape_characters
         for v in multi_values:
-            if counter > 2**31 - 1:
+            if counter > 2**31 - 1:  # pragma: no cover - needs 2**31 values for one key
                 raise OverflowError("attribute idx exceeds signed 32-bit INTEGER range")
             decoded = urllib.parse.unquote(v) if decode else v
             pairs.append((key, decoded, counter))

@@ -3,26 +3,14 @@
 Performance
 ===========
 
-Head-to-head measurements against legacy
-`gffutils <https://github.com/daler/gffutils>`__ over the five canonical
-human-genome annotations, from a single run on one machine, at one commit.
-
-Every number below is **generated from a committed measurement file** —
-``benchmarks/results/06_mega.linux-x86_64.json`` — by
-``tools/gen_benchmark_tables.py``. A test in the release-hygiene suite fails if a
-published table stops matching the data behind it, so these cannot drift from
-what was actually measured. How the measurements are taken — and what they do
-and do not claim — is on the :doc:`Methodology <methodology>` page.
+GFFBase and `gffutils <https://github.com/daler/gffutils>`__ on five human annotations: how long the
+database takes to build, how large it is, and how fast queries run.
 
 .. important::
 
-   **gffbase ingests every corpus faster**, 1.92× to 3.62× against ``gffutils`` on
-   wall time, into a database 0.61× to 0.89× the size of the SQLite one. The
-   narrowest margin is GENCODE GTF, the inference-disabled arm, where
-   ``gffutils``' GTF path is a plain bulk insert. Each ingest was measured once;
-   see :ref:`What the ingest numbers do and do not say
-   <methodology--what-the-ingest-numbers-do-and-do-not-say>` for how much a
-   single figure is worth.
+   GFFBase builds the database 1.92× to 3.62× faster, and the file is 0.61× to 0.89× the size of
+   gffutils'. A loop that looks up one feature at a time is slower than in gffutils; see
+   :ref:`performance--loops-against-gffutils`. These numbers are for GFFBase 0.3.0.
 
 .. BEGIN GENERATED: benchmark-provenance
 
@@ -33,12 +21,12 @@ and do not claim — is on the :doc:`Methodology <methodology>` page.
 
 .. END GENERATED: benchmark-provenance
 
-----
+:doc:`methodology` explains each number and how to repeat the run.
 
 .. _performance--the-five-corpus-run:
 
-The five-corpus run
--------------------
+Five annotations
+----------------
 
 .. BEGIN GENERATED: corpus-table
 
@@ -103,115 +91,101 @@ The five-corpus run
 
 .. END GENERATED: corpus-table
 
-All five :doc:`corpora <datasets>` completed; no row is censored, and every row
-published a speedup only because the two engines' correctness signatures agreed
-on it. Had a comparator been killed at its safety valve the cell would read
-“censored at”, which is cap evidence and never a wall time — see
-:doc:`Capped runs <methodology>`.
+Every row has a speedup because both databases hold the same annotation, which the run
+:ref:`checks <methodology--equal-work-or-no-ratio>`. "Spatial qps" is region queries per second, and "M
+desc" the millions of descendants that one batched call returned. Neither column has a ``gffutils``
+figure: it has no batched calls, and the run does not time its ``region()``.
 
-.. note::
+Each ingest was timed once. Repeating it with the same wheel gave times within 0.3% to 2.3% of each
+other, and the published ones are 0.7% to 4.9% above the medians of those, so the speedups are, if
+anything, a little low.
 
-   **What a single figure here is worth**
+Ingest does not need the tens of GB in the "peak RSS" column. The benchmark also validates every
+attribute of the finished database in the same process, and that is what takes the memory. Ingest alone
+peaks at 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3), and ``validate_db()`` checks the attributes of 200
+features unless you ask for more.
 
-   Ingest wall time was measured once per corpus, not repeated — only the query
-   phases use ``--repeats 5``. A separate probe of the same wheel, ingest only,
-   on the same eight pinned cores, put the run-to-run spread at 0.3-2.3 %,
-   largest on the smallest corpus (MANE), and the published single figures
-   sat 0.7-4.9 % above that probe's medians -- so the ratios above, if
-   anything, understate gffbase. The per-corpus figures are in
-   :ref:`What the ingest numbers do and do not say
-   <methodology--what-the-ingest-numbers-do-and-do-not-say>`.
+.. _performance--040-against-03:
 
-   The ``peak RSS`` column is the peak of a process that ingests **and then
-   validates exhaustively** (``validation_sample="all"``), which is why it
-   reaches tens of GB. It is not the cost of ingest, and it is not what a user
-   pays: ``validate_db`` defaults to ``sample=200`` and the CLI never overrides
-   it. Ingest alone, in the same probe, peaks at 1.0 GiB (MANE) to 2.8 GiB (GENCODE GFF3).
+0.4.0 against 0.3
+-----------------
 
-----
+The table above has not been measured again for 0.4.0. This smaller comparison ran the three versions in turn
+on MANE v1.5, on an Apple M1 Pro with one DuckDB thread. Each figure is the median of three runs. All
+versions stored the same rows and gave the same answers.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 13 13 13 13 14
+
+   * - Workload
+     - 0.3.0, DuckDB 1.5.5
+     - 0.3.1, DuckDB 1.5.5
+     - 0.4.0, DuckDB 1.5.5
+     - 0.3.1, DuckDB 2.0.1
+     - 0.4.0, DuckDB 2.0.1
+   * - Ingest
+     - 12.8 s
+     - 12.8 s
+     - 12.9 s
+     - 8.9 s
+     - 9.1 s
+   * - Peak memory during ingest
+     - 833 MiB
+     - 915 MiB
+     - 981 MiB
+     - 922 MiB
+     - 949 MiB
+   * - 5,000 ``region()`` queries
+     - 1.97 s
+     - 1.99 s
+     - 1.97 s
+     - 2.56 s
+     - 2.64 s
+   * - ``children_batched()`` on 5,000 genes
+     - 111 ms
+     - 111 ms
+     - 75 ms
+     - 109 ms
+     - 71 ms
+
+Peak memory varies between runs, from 818 to 983 MiB for 0.3.0 and from 872 to 1,104 MiB for 0.4.0, so
+those medians are rough.
+
+Two changes in 0.4.0 show only on larger work. Strict-mode ingest of GENCODE's GFF3 takes 142 s instead of
+368 s under DuckDB 1.5.5, and batches of 20,000 IDs on GENCODE take 20 to 77% less time. The
+:doc:`changelog <changelog>` has the figures.
 
 .. _performance--controlled-gtf-inference-and-synthesis:
 
-Controlled GTF inference and synthesis
---------------------------------------
+GTF without inference
+---------------------
 
-GENCODE v49 ships related GTF and GFF3 annotations, but the GTF is not
-leaf-only: it contains explicit gene and transcript rows, so leaving legacy
-inference enabled makes ``gffutils`` re-derive parents that the file already
-states. Comparing against that default would flatter gffbase for a reason that
-has nothing to do with either engine's storage.
-
-**The GTF row in the table above is the inference-disabled arm**
-(``gtf_arm="no-infer"``, ``infer_gtf_parents=False`` on both sides) — the
-recommended real-data configuration, and the one that is least favourable to
-gffbase. On that arm ``gffutils`` reaches 232,400 attributes per
-second, its fastest result on any corpus, because its GTF path becomes a plain
-bulk insert with no synthesis; gffbase is at 446,700, in line with its
-other attribute-dense corpora. That is why this row has the narrowest margin,
-1.92×: the comparator is running at its fastest, not gffbase at its
-slowest.
-
-The 36-job cluster campaign reports three separate arms over these bytes, and
-they are not mixed:
-
-1. Unmodified GENCODE GTF with each engine's default compatibility behavior.
-2. The same bytes with gene and transcript inference disabled in both engines —
-   **the arm published above**.
-3. A generated parent-stripped GTF with inference enabled in both engines; its
-   source hash, transformation recipe, removed-row counts and output hash make
-   this the controlled synthesis workload.
-
-Only the third arm supports conclusions about synthesis, and it is not part of
-this release's published numbers. No speedup is shown for any arm unless
-normalized feature and relationship signatures agree.
-
-----
+GENCODE's GTF has a line for every gene and transcript. By default ``gffutils`` works them out from the
+exons anyway, which takes it far longer. The GTF row was measured with that turned off in both
+libraries (``disable_infer_genes=True, disable_infer_transcripts=True``), which is how you should read a
+GTF that has these lines. It is the setting that suits ``gffutils`` best, and it gives the smallest
+speedup, 1.92×: with nothing to infer, ``gffutils`` stores 232,400 attribute values a second, its
+fastest on any of the five. GFFBase stores 446,700.
 
 .. _performance--bulk-extraction-for-ml:
 
-Bulk extraction for ML
-----------------------
+Many features at once
+---------------------
 
-The workload GFFBase exists for: pull every exon for a large set of
-transcripts, hand the columns to a tensor, train.
+``children_batched()`` returns the exons of thousands of transcripts from one query, as an Arrow table.
+It creates no Python object per feature, which is where the time goes in a loop. The "batched" column
+above is one call for 5,000 genes. :doc:`cookbook_ml_workflows` goes from such a table to tensors.
 
-.. docs-test: skip reason="illustrative: an id list the reader supplies"
-
-.. code-block:: python
-
-   exons = db.children_batched(transcript_ids, featuretype="exon", format="arrow")
-
-One set-based SQL query returning a ``pyarrow.Table`` that shares memory with
-DuckDB's buffers. **No Python** ``Feature`` **object is constructed at any layer** —
-which is the whole difference, because constructing millions of them is what
-dominates the row-by-row path in both libraries.
-
-The per-corpus batched column in the table above shows this at 5 000 anchors.
-
-.. warning::
-
-   **The row-by-row loop is the wrong tool here**
-
-   ``for i in ids: db.children(i)``, over ids from your own list, is **slower in
-   GFFBase than in** ``gffutils``. DuckDB pays vectorization startup on every
-   call; SQLite, an OLTP engine, does not. (A loop over a gffbase iterator is
-   prefetched instead -- see :ref:`the loop timings below
-   <performance--loops-against-gffutils>`.) This is a real and inherent trade, not a defect — and it is why
-   the batched API exists. The :doc:`Migration guide <migration>` covers it in
-   the one place a ported script is likely to hit it.
-
-----
+Long lists of IDs are joined as a table: from 500 IDs under DuckDB 2 and 5,000 under DuckDB 1.x.
+Shorter lists go into the query itself, which is as fast or faster at that size. On GENCODE, a
+``parents_batched()`` call for 20,000 IDs takes 56 ms under DuckDB 2.0.1 and 67 ms under 1.5.5. With the
+IDs in the query it took 239 ms and 156 ms.
 
 .. _performance--the-trade-offs:
 
-The trade-offs
---------------
-
-Being fast at whole-corpus work costs something at the other end, and it is
-worth being explicit about what:
-
-The two costs that can be measured are, so they are generated from the same
-run as the speed numbers rather than retyped:
+What it costs
+-------------
 
 .. BEGIN GENERATED: tradeoffs-table
 
@@ -236,45 +210,41 @@ run as the speed numbers rather than retyped:
 
 .. END GENERATED: tradeoffs-table
 
-The rest of the ledger is qualitative, and stays that way:
-
 .. list-table::
    :header-rows: 1
    :widths: 34 33 33
 
-   * - 
+   * -
      - gffbase
-     - legacy ``gffutils``
-   * - **Ingest wall**
-     - faster; memory bounded by a DuckDB budget
-     - streams to SQLite in a few hundred MB
-   * - **Loop over a gffbase iterator** (``children``, ``parents``, ``db[id]``)
-     - prefetched: 0.08-0.45 ms, see below
-     - 0.05-0.27 ms
-   * - **Single call on an id from your own list**
-     - **slower**: one DuckDB statement, 0.5-1.5 ms
-     - a B-tree seek, a few hundredths of a ms
-   * - **Bulk batched extraction**
-     - one query, zero ``Feature`` objects
-     - not available
-   * - **Spatial index**
-     - R-tree, or a zone-map-pruned scan
-     - none
+     - ``gffutils``
+   * - Ingest
+     - Faster. Memory is limited by a DuckDB budget.
+     - Slower, in a few hundred MB of memory
+   * - Loop over a gffbase iterator (``children``, ``parents``, ``db[id]``)
+     - 0.08 to 0.45 ms a call, fetched ahead
+     - 0.05 to 0.27 ms
+   * - One call for an ID of your own
+     - Slower: 0.5 to 1.8 ms, one DuckDB statement
+     - 0.03 to 0.14 ms
+   * - Many IDs in one call
+     - One query
+     - Not available
+   * - Region query
+     - R-tree, or a scan that skips most of the table
+     - Indexes on genomic bins and on position
 
-The memory and disk costs buy the query behavior: a materialized transitive
-closure so a hierarchy walk is one lookup rather than a recursion, and a
-long-form attributes table so attribute search parses no JSON.
+GFFBase stores every ancestor and descendant, so a query over several levels is one lookup, and one row
+for each attribute value, so a search by attribute parses no text.
 
 .. _performance--loops-against-gffutils:
 
 Loops against ``gffutils``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``benchmarks/08_loops.py`` times the loops people write, in both libraries on
-the same input, and prints a ratio only where every answer agrees (a digest of
-each call's result). Milliseconds per call, the installed 0.3.0 wheel at the
-default 8 threads, over the first 5,000 genes (25,000 exons) of each file -- a
-prefetch window starts small and grows, so a longer walk costs less per call:
+Milliseconds per call for loops that people write, over the first 5,000 genes (25,000 exons) of each
+file. ``benchmarks/08_loops.py`` measures them, and compares the answers of the two libraries as well.
+These are from the installed 0.3.0 wheel with 8 threads. GFFBase fetches further ahead the longer a loop
+runs, so a longer loop costs less per call.
 
 .. list-table::
    :header-rows: 1
@@ -300,33 +270,31 @@ prefetch window starts small and grows, so a longer walk costs less per call:
      - 0.05
      - 0.12
      - 0.05
-   * - ``children(id, level=1)``, ids from a random sample
+   * - ``children(id, level=1)``, random IDs
      - 1.3
      - 0.05
      - 1.8
      - 0.14
-   * - ``db[id]``, ids from a random sample
+   * - ``db[id]``, random IDs
      - 0.5
      - 0.03
      - 0.5
      - 0.04
 
-The first three are loops over a gffbase iterator, where each call is answered
-from a prefetch; the last two have no iterator to prefetch from, and each call
-is a DuckDB statement. Bring those into one query with the batched API.
+In the first three, the features come from a gffbase iterator, and it answers most calls from what it
+fetched ahead. In the last two every call is a DuckDB statement, which costs more to start than an SQLite
+lookup. If you have a list of IDs, pass the whole list to a batched method. The
+:doc:`migration guide <migration>` shows how to change such a loop.
 
-----
+.. _performance--duckdb-2-per-statement-cost:
 
-.. _performance--reproducing-this:
+One statement under DuckDB 2
+----------------------------
 
-Reproducing this
-----------------
+DuckDB 2 takes longer to prepare a statement than DuckDB 1.5. On MANE with one thread, finding a feature by
+ID takes 361 µs where it took 256, and ``db[id]`` 304 µs where it took 210. DuckDB's profiler puts the
+difference in planning (92 µs against 48) and in the optimizer (106 against 53), and reading the result
+into Python adds 23 µs. DuckDB alone shows the same: ``SELECT 1`` takes 55 µs against 35.
 
-.. code-block:: bash
-
-   pip install -e ".[bench,all]"
-   python benchmarks/download_corpora.py
-   python benchmarks/06_mega.py --legacy-timeout 5400 --keep-db gencode-gff3
-
-Full detail, including the fairness constraints and the repeat policy, on the
-:doc:`Methodology <methodology>` page.
+So a loop with one statement per call is slower under DuckDB 2. Work done in few statements is faster:
+ingest of GENCODE in strict mode takes 81 s under DuckDB 2.0.1 and 142 s under 1.5.5.

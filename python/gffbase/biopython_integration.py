@@ -41,7 +41,7 @@ def _require():
     if not _HAVE_BIOPYTHON:
         raise ImportError(
             "biopython is required for gffbase.biopython_integration; "
-            "install it with `pip install gffbase[biopython]` or `pip install biopython`"
+            "install it with `pip install 'gffbase[biopython]'` or `pip install biopython`"
         )
 
 

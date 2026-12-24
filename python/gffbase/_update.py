@@ -458,7 +458,7 @@ def merge(db, stage_con, options) -> None:
     staged = stage_con.execute(
         "SELECT id, is_synthetic, id_origin, featuretype FROM features ORDER BY file_order"
     ).fetchall()
-    if not staged:
+    if not staged:  # pragma: no cover - stage() returns None for input with no features
         return
     staged_ids = [r[0] for r in staged]
     existing = _target_ids(conn, staged_ids)

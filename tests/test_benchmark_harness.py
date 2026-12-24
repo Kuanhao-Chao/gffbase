@@ -402,6 +402,40 @@ def test_candidate_gate_accepts_exact_numeric_and_synthetic_parent_coverage():
     assert module._candidate_is_valid(candidate, require_exhaustive=True) is False
 
 
+def _three_sequences(names, length):
+    lines = ["##gff-version 3"]
+    for name in names:
+        lines += [
+            f"{name}\ts\tgene\t{1 + i * length // 60}\t{(i + 1) * length // 60}\t.\t+\t.\tID={name}-{i}"
+            for i in range(60)
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def test_the_same_annotation_gives_the_same_sampled_regions(tmp_path):
+    """The seed was fixed, but it chose from a list in whatever order DuckDB
+    returned the sequences, so two runs could time different regions."""
+    import gffbase
+
+    module = _mega_module()
+    samples = []
+    for i, names in enumerate((("chr1", "chr2", "chr3"), ("chr3", "chr1", "chr2"))):
+        path = tmp_path / f"{i}.duckdb"
+        gffbase.create_db(_three_sequences(names, 600_000), path, from_string=True).close()
+        samples.append(module.sample_regions(path, n=50))
+    assert len(samples[0]) == 50
+    assert samples[0] == samples[1]
+
+
+def test_sequences_too_short_for_a_region_are_not_sampled(tmp_path):
+    """With nothing long enough to sample from, the loop never ended."""
+    import gffbase
+
+    path = tmp_path / "short.duckdb"
+    gffbase.create_db(_three_sequences(("chr1",), 3_000), path, from_string=True).close()
+    assert _mega_module().sample_regions(path, n=5) == []
+
+
 def test_failed_candidate_never_runs_query_measurements(tmp_path, monkeypatch):
     module = _mega_module()
     source = tmp_path / "tiny.gff3"
@@ -425,7 +459,7 @@ def test_failed_candidate_never_runs_query_measurements(tmp_path, monkeypatch):
     def forbidden(*_args, **_kwargs):
         raise AssertionError("query measurement ran after candidate failure")
 
-    monkeypatch.setattr(module, "sample_regions_from_db", forbidden)
+    monkeypatch.setattr(module, "sample_regions", forbidden)
     monkeypatch.setattr(module, "bench_batched", forbidden)
     args = SimpleNamespace(
         gtf_arm="no-infer",
@@ -631,7 +665,7 @@ def _write_test_candidate_wheel(
     *,
     metadata_name="gffbase",
     metadata_version="0.3.0",
-    wheel_tags=("cp310-abi3-manylinux_2_28_x86_64",),
+    wheel_tags=("cp311-abi3-manylinux_2_28_x86_64",),
     native_members=(("gffbase/_native.abi3.so", b"candidate-native"),),
     dist_info="gffbase-0.3.0.dist-info",
     extra_members=(),
@@ -667,7 +701,7 @@ def test_the_wheel_fixture_keeps_a_backslash_member_on_any_host(tmp_path, monkey
     able to build one everywhere. `os.sep` is patched to emulate Windows.
     """
     monkeypatch.setattr(os, "sep", "\\")
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel, extra_members=(("gffbase\\windows.txt", b"x"),))
     # `orig_filename`: zipfile applies the same rewrite when *reading* the
     # central directory, so `namelist()` would hide the stored backslash too.
@@ -685,6 +719,172 @@ def _installed_candidate_identity(*, native_sha256):
         "native_module": "_native.abi3.so",
         "native_sha256": native_sha256,
     }
+
+
+@pytest.fixture
+def corpus_server(tmp_path, monkeypatch):
+    """`fetch()` against a local server. `replies` says what each request gets."""
+    import gzip
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from benchmarks import download_corpora
+
+    body = gzip.compress(b"##gff-version 3\n" * 5000, mtime=0)
+    replies: list[object] = []
+    served: list[object] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            reply = replies.pop(0) if replies else body
+            served.append(reply)
+            if isinstance(reply, int):
+                self.send_error(reply)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    target = tmp_path / "data" / "small.gff3.gz"
+    record = {
+        "filename": "small.gff3.gz",
+        "bytes": len(body),
+        "sha256": hashlib.sha256(body).hexdigest(),
+    }
+    monkeypatch.setitem(download_corpora.BY_FILENAME, "small.gff3.gz", record)
+    monkeypatch.setattr(download_corpora, "corpus_path", lambda corpus: target)
+    monkeypatch.setattr(download_corpora, "_RETRY_SECONDS", 0)
+
+    def fetch():
+        return download_corpora.fetch(
+            "small.gff3.gz", f"http://127.0.0.1:{server.server_port}/small.gff3.gz"
+        )
+
+    yield SimpleNamespace(fetch=fetch, body=body, replies=replies, served=served, target=target)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("first", ["cut short", 503])
+def test_a_download_that_breaks_off_is_tried_again(corpus_server, first):
+    """The 0.3.1 release run stopped because one file arrived at 94% of its size."""
+    corpus_server.replies.append(corpus_server.body[:-100] if first == "cut short" else first)
+    assert corpus_server.fetch().read_bytes() == corpus_server.body
+    assert len(corpus_server.served) == 2
+    assert not list(corpus_server.target.parent.glob("*.part"))
+
+
+def test_a_download_that_keeps_breaking_off_fails(corpus_server):
+    from benchmarks import download_corpora
+
+    corpus_server.replies.extend([corpus_server.body[:-100]] * 10)
+    with pytest.raises(ValueError, match="expected .* bytes, found"):
+        corpus_server.fetch()
+    assert len(corpus_server.served) == download_corpora._ATTEMPTS
+    assert not corpus_server.target.exists()
+
+
+@pytest.mark.parametrize("answer", ["another file", 404])
+def test_a_wrong_answer_is_not_asked_for_again(corpus_server, answer):
+    """A missing file, or one with other contents, is the same on every request."""
+    import urllib.error
+
+    wrong = bytes(len(corpus_server.body))
+    corpus_server.replies.append(wrong if answer == "another file" else answer)
+    error = ValueError if answer == "another file" else urllib.error.HTTPError
+    with pytest.raises(error):
+        corpus_server.fetch()
+    assert len(corpus_server.served) == 1
+    assert not corpus_server.target.exists()
+
+
+def test_a_run_names_the_build_it_measures(tmp_path, monkeypatch):
+    """`_CANDIDATE_VERSION` names the build whose numbers are published.
+
+    A new build is measured before its numbers replace the old ones, so the run
+    says which build it expects, and nothing else changes: the published file
+    is still checked against the pin in the repository.
+    """
+    from benchmarks import common
+
+    published = common._CANDIDATE_VERSION
+    monkeypatch.setattr(common, "_CANDIDATE_VERSION", published)  # put it back afterwards
+    wheel = tmp_path / "gffbase-9.8.7-cp311-abi3-manylinux_2_28_x86_64.whl"
+    wheel_sha256 = _write_test_candidate_wheel(
+        wheel, metadata_version="9.8.7", dist_info="gffbase-9.8.7.dist-info"
+    )
+    identity = _installed_candidate_identity(
+        native_sha256=hashlib.sha256(b"candidate-native").hexdigest()
+    )
+    identity.update(distribution_version="9.8.7", python_version="9.8.7", native_version="9.8.7")
+    monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
+    monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
+    monkeypatch.setattr(common, "_installed_gffbase", lambda: identity)
+
+    with pytest.raises(ValueError, match="filename is invalid"):
+        common.environment(benchmark_controls=common.benchmark_env(4))
+
+    common.measure_candidate("9.8.7")
+    artifact = common.environment(benchmark_controls=common.benchmark_env(4))["artifact"]
+    assert artifact["metadata"]["version"] == "9.8.7"
+
+
+@pytest.mark.parametrize("version", ["", "0.4", "v0.4.0", "0.4.0rc1", "0.4.0 ", "../0.4.0"])
+def test_a_run_measures_a_release_version(version):
+    from benchmarks import common
+
+    before = common._CANDIDATE_VERSION
+    with pytest.raises(ValueError, match="MAJOR.MINOR.PATCH"):
+        common.measure_candidate(version)
+    assert common._CANDIDATE_VERSION == before
+
+
+@pytest.mark.parametrize("problem", ["missing corpora", "evidence"])
+def test_a_refusal_to_publish_is_printed_when_the_output_is_outside_the_repository(
+    tmp_path, monkeypatch, capsys, problem
+):
+    """The refusal named the file relative to the repository.
+
+    With `GFFBASE_BENCH_OUT` on another disk that raised `ValueError`, hours
+    into a run, in place of the reason.
+    """
+    mega = _mega_module()
+    out = tmp_path / "06_mega.json"
+    kept = {} if problem == "evidence" else {"left-over": {"name": "Left over"}}
+    out.write_text(json.dumps({"corpora": kept}))
+    monkeypatch.setattr(mega, "OUT", tmp_path)
+    monkeypatch.setattr(mega, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(mega, "CORPORA", [])
+    monkeypatch.setattr(mega, "merge_results", lambda *args, **kwargs: out)
+    monkeypatch.setattr(sys, "argv", ["06_mega.py", "--publish"])
+
+    mega.main()
+
+    printed = capsys.readouterr().out
+    assert "NOT publishing" in printed
+    assert str(out) in printed
+    assert not (tmp_path / "results").exists()
+
+
+def test_the_benchmark_takes_the_version_it_measures(tmp_path, monkeypatch):
+    from benchmarks import common
+
+    mega = _mega_module()
+    monkeypatch.setattr(common, "_CANDIDATE_VERSION", common._CANDIDATE_VERSION)
+    monkeypatch.setattr(mega, "OUT", tmp_path)
+    monkeypatch.setattr(mega, "CORPORA", [])
+    monkeypatch.setattr(mega, "merge_results", lambda *args, **kwargs: tmp_path / "06_mega.json")
+    monkeypatch.setattr(sys, "argv", ["06_mega.py", "--candidate-version", "9.8.7"])
+
+    mega.main()
+
+    assert common._CANDIDATE_VERSION == "9.8.7"
 
 
 def test_candidate_wheel_archive_limits_are_explicit_and_sane():
@@ -710,7 +910,7 @@ def test_environment_rejects_candidate_wheels_over_configured_archive_limits(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel)
     native_sha256 = hashlib.sha256(b"candidate-native").hexdigest()
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
@@ -735,7 +935,7 @@ def test_environment_rejects_candidate_wheels_over_configured_archive_limits(
 def test_environment_streams_the_native_member_when_hashing(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel)
     native_sha256 = hashlib.sha256(b"candidate-native").hexdigest()
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
@@ -775,7 +975,7 @@ def test_environment_streams_the_native_member_when_hashing(tmp_path, monkeypatc
 def test_environment_rejects_nonportable_wheel_member_paths(tmp_path, monkeypatch, member):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel, extra_members=((member, b"x"),))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
@@ -796,7 +996,7 @@ def test_environment_rejects_casefold_and_unicode_member_collisions(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel, extra_members=extra_members)
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
@@ -808,7 +1008,7 @@ def test_environment_rejects_casefold_and_unicode_member_collisions(
 def test_environment_rejects_nul_in_raw_wheel_member_name(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel, extra_members=(("docs/nulx.txt", b"x"),))
     raw = wheel.read_bytes().replace(b"docs/nulx.txt", b"docs/nul\x00.txt")
     assert raw.count(b"docs/nul\x00.txt") == 2
@@ -823,7 +1023,7 @@ def test_environment_rejects_nul_in_raw_wheel_member_name(tmp_path, monkeypatch)
 def test_environment_requires_the_exact_candidate_dist_info_directory(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel, dist_info="gffbase-0.3.0.post1.dist-info")
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
@@ -836,7 +1036,7 @@ def test_environment_requires_the_exact_candidate_dist_info_directory(tmp_path, 
 def test_environment_requires_regular_wheel_evidence_members(tmp_path, monkeypatch, file_type):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     native = zipfile.ZipInfo("gffbase/_native.abi3.so")
     native.create_system = 3
     native.external_attr = (file_type | 0o755) << 16
@@ -853,7 +1053,7 @@ def test_environment_requires_regular_wheel_evidence_members(tmp_path, monkeypat
 def test_environment_rejects_entry_count_before_zipfile_materialization(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel)
     raw = bytearray(wheel.read_bytes())
     eocd = raw.rfind(b"PK\x05\x06")
@@ -944,7 +1144,7 @@ def test_zip64_metadata_rejects_disagreeing_non_sentinel_eocd_fields(
 def test_environment_validates_every_local_header_and_member_crc(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel, extra_members=(("docs/good.txt", b"crc-payload"),))
     raw = wheel.read_bytes()
     assert raw.count(b"docs/good.txt") == 2
@@ -977,7 +1177,7 @@ def test_environment_rejects_file_directory_namespace_conflicts(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel, extra_members=extra_members)
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
@@ -989,7 +1189,7 @@ def test_environment_rejects_file_directory_namespace_conflicts(
 def test_environment_rejects_foreign_dist_info_trees(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(
         wheel, extra_members=(("evil-1.dist-info/RECORD", b"foreign"),)
     )
@@ -1003,7 +1203,7 @@ def test_environment_rejects_foreign_dist_info_trees(tmp_path, monkeypatch):
 def test_environment_normalizes_unsupported_member_compression_errors(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel)
     raw = bytearray(wheel.read_bytes())
     metadata_name = b"gffbase-0.3.0.dist-info/METADATA"
@@ -1026,7 +1226,7 @@ def test_environment_normalizes_corrupt_supported_compression_errors(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     dist_info = "gffbase-0.3.0.dist-info"
     corrupt_name = "docs/corrupt.bin"
     with zipfile.ZipFile(wheel, "w", compression=compression) as archive:
@@ -1037,7 +1237,7 @@ def test_environment_normalizes_corrupt_supported_compression_errors(
         archive.writestr(
             f"{dist_info}/WHEEL",
             "Wheel-Version: 1.0\nGenerator: focused-test\nRoot-Is-Purelib: false\n"
-            "Tag: cp310-abi3-manylinux_2_28_x86_64\n",
+            "Tag: cp311-abi3-manylinux_2_28_x86_64\n",
         )
         archive.writestr("gffbase/_native.abi3.so", b"candidate-native")
         archive.writestr(corrupt_name, bytes(range(256)) * 64)
@@ -1058,7 +1258,7 @@ def test_environment_normalizes_corrupt_supported_compression_errors(
 def test_environment_binds_installed_native_to_authoritative_wheel_evidence(tmp_path, monkeypatch):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel)
     native_sha256 = hashlib.sha256(b"candidate-native").hexdigest()
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
@@ -1075,7 +1275,7 @@ def test_environment_binds_installed_native_to_authoritative_wheel_evidence(tmp_
         "wheel": wheel.name,
         "wheel_sha256": wheel_sha256,
         "metadata": {"name": "gffbase", "version": "0.3.0"},
-        "wheel_tags": ["cp310-abi3-manylinux_2_28_x86_64"],
+        "wheel_tags": ["cp311-abi3-manylinux_2_28_x86_64"],
         "native": {
             "member": "gffbase/_native.abi3.so",
             "sha256": native_sha256,
@@ -1090,7 +1290,7 @@ def test_environment_rejects_missing_or_mismatched_configured_wheel_hash(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     _write_test_candidate_wheel(wheel)
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     if configured_hash is None:
@@ -1112,7 +1312,7 @@ def test_environment_rejects_missing_or_mismatched_configured_wheel_hash(
             "metadata",
         ),
         (
-            {"wheel_tags": ("cp311-abi3-manylinux_2_28_x86_64",)},
+            {"wheel_tags": ("cp312-abi3-manylinux_2_28_x86_64",)},
             hashlib.sha256(b"candidate-native").hexdigest(),
             "WHEEL Tag",
         ),
@@ -1135,7 +1335,7 @@ def test_environment_rejects_forged_or_unbound_wheel_evidence(
 ):
     from benchmarks import common
 
-    wheel = tmp_path / "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl"
+    wheel = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl"
     wheel_sha256 = _write_test_candidate_wheel(wheel, **wheel_options)
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL", str(wheel))
     monkeypatch.setenv("GFFBASE_BENCH_WHEEL_SHA256", wheel_sha256)
@@ -1175,7 +1375,7 @@ def test_run_one_skips_spatial_but_keeps_batched_work_without_an_rtree(tmp_path,
     monkeypatch.setattr(module, "database_signature", lambda *_args, **_kwargs: _signature())
     monkeypatch.setattr(
         module,
-        "sample_regions_from_db",
+        "sample_regions",
         lambda *_args, **_kwargs: pytest.fail("spatial work ran without an R-tree"),
     )
     monkeypatch.setattr(
@@ -1400,10 +1600,10 @@ def _publishable_payload(*, threads: int = 4) -> dict:
             "native_sha256": "b" * 64,
         },
         "artifact": {
-            "wheel": "gffbase-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl",
+            "wheel": "gffbase-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl",
             "wheel_sha256": "c" * 64,
             "metadata": {"name": "gffbase", "version": "0.3.0"},
-            "wheel_tags": ["cp310-abi3-manylinux_2_28_x86_64"],
+            "wheel_tags": ["cp311-abi3-manylinux_2_28_x86_64"],
             "native": {
                 "member": "gffbase/_native.abi3.so",
                 "sha256": "b" * 64,
@@ -1495,11 +1695,11 @@ def test_full_gate_rejects_forged_environment_and_measured_identity(path, value)
         (
             ("artifact", "wheel_tags"),
             [
-                "cp310-abi3-manylinux_2_28_x86_64",
-                "cp310-abi3-manylinux_2_28_aarch64",
+                "cp311-abi3-manylinux_2_28_x86_64",
+                "cp311-abi3-manylinux_2_28_aarch64",
             ],
         ),
-        (("artifact", "wheel_tags", 0), "cp311-abi3-manylinux_2_28_x86_64"),
+        (("artifact", "wheel_tags", 0), "cp312-abi3-manylinux_2_28_x86_64"),
         (("artifact", "native", "member"), "gffbase/_native.other.so"),
         (("artifact", "native", "sha256"), "d" * 64),
         (("gffbase_install", "native_sha256"), "d" * 64),
@@ -1652,7 +1852,7 @@ def test_full_gate_accepts_valid_wheel_build_tag():
 
     payload = _publishable_payload()
     payload["environment"]["artifact"]["wheel"] = (
-        "gffbase-0.3.0-1+cuda-cp310-abi3-manylinux_2_28_x86_64.whl"
+        "gffbase-0.3.0-1+cuda-cp311-abi3-manylinux_2_28_x86_64.whl"
     )
 
     assert benchmark_results_evidence_error(payload) is None
@@ -1664,10 +1864,49 @@ def test_full_gate_rejects_invalid_wheel_build_tag(build_tag):
 
     payload = _publishable_payload()
     payload["environment"]["artifact"]["wheel"] = (
-        f"gffbase-0.3.0-{build_tag}-cp310-abi3-manylinux_2_28_x86_64.whl"
+        f"gffbase-0.3.0-{build_tag}-cp311-abi3-manylinux_2_28_x86_64.whl"
     )
 
     assert benchmark_results_evidence_error(payload) is not None
+
+
+def test_the_harness_accepts_a_run_on_every_supported_python():
+    """The list is spelled out in `common.py`; 3.15 was declared without it,
+    and a campaign run there would have been refused as invalid evidence."""
+    from benchmarks import common
+
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    declared = re.findall(r'"Programming Language :: Python :: 3\.(\d+)"', text)
+    assert declared
+    for minor in declared:
+        assert common._python_runtime_version(f"3.{minor}.1") == (3, int(minor))
+    assert common._python_runtime_version(f"3.{int(declared[-1]) + 1}.0") is None
+
+
+@pytest.mark.parametrize(
+    ("python_tag", "python_version", "matches"),
+    [
+        ("cp310", "3.11.16", True),  # a 0.3.x wheel: the published measurements
+        ("cp311", "3.11.16", True),  # a 0.4.0 wheel at its floor
+        ("cp311", "3.15.3", True),
+        ("cp312", "3.11.16", False),  # a floor above the runtime cannot load
+    ],
+)
+def test_an_abi3_wheel_matches_runtimes_from_its_floor_up(python_tag, python_version, matches):
+    from benchmarks import common
+
+    wheel = f"gffbase-{common._CANDIDATE_VERSION}-{python_tag}-abi3-macosx_11_0_arm64.whl"
+    assert (
+        common._artifact_matches_runtime(
+            wheel,
+            "_native.abi3.so",
+            python_version,
+            "macOS-15.6-arm64-arm-64bit-Mach-O",
+            "arm64",
+            None,
+        )
+        is matches
+    )
 
 
 @pytest.mark.parametrize(
@@ -1693,9 +1932,9 @@ def test_full_gate_accepts_configured_abi3_artifact(
     payload["environment"]["machine"] = machine
     if not platform_name.startswith("Linux-"):
         payload["environment"]["libc"] = {"family": None, "version": None}
-    wheel = f"gffbase-0.3.0-cp310-abi3-{wheel_platform}.whl"
+    wheel = f"gffbase-0.3.0-cp311-abi3-{wheel_platform}.whl"
     payload["environment"]["artifact"]["wheel"] = wheel
-    payload["environment"]["artifact"]["wheel_tags"] = [f"cp310-abi3-{wheel_platform}"]
+    payload["environment"]["artifact"]["wheel_tags"] = [f"cp311-abi3-{wheel_platform}"]
     payload["environment"]["artifact"]["native"]["member"] = f"gffbase/{native_module}"
     payload["environment"]["gffbase_install"]["native_module"] = native_module
 
@@ -1758,8 +1997,8 @@ def test_full_gate_rejects_incompatible_or_too_old_linux_libc(wheel_platform, fa
     payload = _publishable_payload()
     payload["environment"]["libc"] = {"family": family, "version": version}
     artifact = payload["environment"]["artifact"]
-    artifact["wheel"] = f"gffbase-0.3.0-cp310-abi3-{wheel_platform}.whl"
-    artifact["wheel_tags"] = [f"cp310-abi3-{wheel_platform}"]
+    artifact["wheel"] = f"gffbase-0.3.0-cp311-abi3-{wheel_platform}.whl"
+    artifact["wheel_tags"] = [f"cp311-abi3-{wheel_platform}"]
 
     assert benchmark_results_evidence_error(payload) is not None
 
@@ -1779,8 +2018,8 @@ def test_full_gate_accepts_compatible_linux_libc_boundaries(wheel_platform, fami
     payload = _publishable_payload()
     payload["environment"]["libc"] = {"family": family, "version": version}
     artifact = payload["environment"]["artifact"]
-    artifact["wheel"] = f"gffbase-0.3.0-cp310-abi3-{wheel_platform}.whl"
-    artifact["wheel_tags"] = [f"cp310-abi3-{wheel_platform}"]
+    artifact["wheel"] = f"gffbase-0.3.0-cp311-abi3-{wheel_platform}.whl"
+    artifact["wheel_tags"] = [f"cp311-abi3-{wheel_platform}"]
 
     assert benchmark_results_evidence_error(payload) is None
 
@@ -1801,8 +2040,8 @@ def test_full_gate_rejects_unsupported_linux_policy_tags(wheel_platform, family,
     payload = _publishable_payload()
     payload["environment"]["libc"] = {"family": family, "version": version}
     artifact = payload["environment"]["artifact"]
-    artifact["wheel"] = f"gffbase-0.3.0-cp310-abi3-{wheel_platform}.whl"
-    artifact["wheel_tags"] = [f"cp310-abi3-{wheel_platform}"]
+    artifact["wheel"] = f"gffbase-0.3.0-cp311-abi3-{wheel_platform}.whl"
+    artifact["wheel_tags"] = [f"cp311-abi3-{wheel_platform}"]
 
     assert benchmark_results_evidence_error(payload) is not None
 
@@ -1885,7 +2124,7 @@ def test_full_gate_rejects_noncanonical_timestamp_chronology():
     assert benchmark_results_evidence_error(payload) is not None
 
 
-@pytest.mark.parametrize("python_version", ["3.9.19", "3.15.0", "3.99.1", "3.013.5"])
+@pytest.mark.parametrize("python_version", ["3.9.19", "3.10.14", "3.16.0", "3.99.1", "3.013.5"])
 def test_full_gate_requires_canonical_supported_python_runtime(python_version):
     from benchmarks.common import benchmark_results_evidence_error
 

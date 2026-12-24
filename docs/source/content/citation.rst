@@ -3,12 +3,10 @@
 Citation
 ========
 
-If gffbase contributes to your research, please cite it.
-
-..
+If you use gffbase in your research, please cite it:
 
    Chao, K.-H. (2026). *GFFBase: Rust-accelerated GFF3/GTF parser with a
-   DuckDB-backed storage engine and zero-copy PyArrow interface* (Version 0.3.1)
+   DuckDB-backed storage engine and zero-copy PyArrow interface* (Version 0.4.0)
    [Computer software]. https://github.com/Kuanhao-Chao/gffbase
 
 .. _citation--bibtex:
@@ -23,41 +21,33 @@ BibTeX
      title   = {{GFFBase}: Rust-accelerated GFF3/GTF parser with a
                 DuckDB-backed storage engine and zero-copy PyArrow interface},
      year    = 2026,
-     version = {0.3.1},
+     version = {0.4.0},
      url     = {https://github.com/Kuanhao-Chao/gffbase},
    }
 
-The repository also ships a `CITATION.cff <https://github.com/Kuanhao-Chao/gffbase/blob/main/CITATION.cff>`__,
-so GitHub's **"Cite this repository"** button has machine-readable metadata.
-Per-version DOIs, when available, are tracked on the
-`releases page <https://github.com/Kuanhao-Chao/gffbase/releases>`__.
+Give the version you used, which ``gffbase.__version__`` prints. The "Cite this repository" button on
+`GitHub <https://github.com/Kuanhao-Chao/gffbase>`__ has the same entry in other formats.
 
-----
+.. _citation--what-gffbase-is-built-on:
 
-.. _citation--please-also-cite-what-gffbase-is-built-on:
+What gffbase is built on
+------------------------
 
-Please also cite what gffbase is built on
------------------------------------------
-
-gffbase is a successor to ``gffutils`` and reuses its API, its test corpus and
-its semantics. If you are porting from it, cite it too:
+gffbase follows the API of ``gffutils`` and uses its test files. If you moved from it, cite it too:
 
    Dale, R. ``gffutils``: a Python package for working with GFF and GTF files.
    https://github.com/daler/gffutils
 
-The storage engine and the columnar interface are likewise other people's
-work:
+The database is DuckDB, and the tables that ``to_table()`` and the batched methods return are Apache Arrow:
 
-- **DuckDB** — Raasveldt, M. & Mühleisen, H. (2019). *DuckDB: an Embeddable
-  Analytical Database.* SIGMOD.
+   Raasveldt, M. & Mühleisen, H. (2019). *DuckDB: an Embeddable Analytical Database.* SIGMOD.
 
-- **Apache Arrow** — https://arrow.apache.org/
+   Apache Arrow. https://arrow.apache.org/
 
-.. _citation--and-cite-the-annotation-you-used:
+.. _citation--the-annotation-you-used:
 
-And cite the annotation you used
---------------------------------
+The annotation you used
+-----------------------
 
-A result computed from GENCODE, RefSeq, MANE or CHESS depends on that
-annotation as much as on the software that read it. Each publisher asks to be
-cited; see :doc:`Datasets <datasets>` for the sources.
+Cite the annotation and its release as well. :doc:`Datasets <datasets>` links to GENCODE, RefSeq, MANE and
+CHESS.

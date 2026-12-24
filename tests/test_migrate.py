@@ -41,6 +41,8 @@ from gffbase import FeatureDB, SchemaVersionError, create_db
 from gffbase.migrate import coalesce_multipart, migrate_v1_to_v2
 from gffbase.validate import validate_db
 
+from tests._commit_fails import CommitFails
+
 V1_DIR = Path(__file__).parent / "data" / "v1"
 V1_SOURCE = V1_DIR / "schema_v1_source.gff3"
 
@@ -258,6 +260,39 @@ def test_upgrade_never_leaves_the_file_alone(v1_db):
         con.close()
 
 
+@pytest.mark.parametrize("write", ["update", "delete", "_insert"])
+def test_a_v1_database_left_unmigrated_refuses_writes_it_cannot_take(v1_db, write):
+    """`upgrade="never"` reads a v1 database as it is. A write that keeps v2
+    tables in step refuses up front, says how to upgrade, and leaves the
+    file at v1 with nothing changed. `delete()` used to remove the features
+    and their attributes and then fail on the missing `segments` table,
+    leaving their edges and closure rows behind."""
+    db = FeatureDB(str(v1_db), upgrade="never")
+    feature = next(db.all_features())
+
+    def counts():
+        return [
+            db.conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("features", "attributes", "edges", "closure")
+        ]
+
+    before = counts()
+    action = {
+        "update": lambda: db.update([feature]),
+        "delete": lambda: db.delete(feature.id),
+        "_insert": lambda: db._insert(feature),
+    }[write]
+    with pytest.raises(SchemaVersionError, match="migrate_v1_to_v2"):
+        action()
+    assert counts() == before
+    db.conn.close()
+    con = duckdb.connect(str(v1_db), read_only=True)
+    try:
+        assert dict(con.execute("SELECT key, value FROM meta").fetchall())["schema_version"] == "1"
+    finally:
+        con.close()
+
+
 def test_upgrade_error_refuses_to_open(v1_db):
     with pytest.raises(SchemaVersionError, match="upgrade='error'"):
         FeatureDB(str(v1_db), upgrade="error")
@@ -294,6 +329,35 @@ def test_coalescing_refuses_nothing_and_re_fuses_the_split_cds(v1_db):
     assert db.conn.execute(
         'SELECT seg_idx, start, "end", frame FROM segments ORDER BY seg_idx'
     ).fetchall() == [(0, 100, 200, "0"), (1, 800, 900, "2")]
+
+
+@pytest.mark.parametrize("plain", [False, True], ids=["handle", "connection"])
+def test_coalescing_a_v1_database_says_to_upgrade_it_first(v1_db, plain):
+    """It used to fail on DuckDB's `Referenced column "raw_id" not found`."""
+    target = duckdb.connect(str(v1_db)) if plain else FeatureDB(str(v1_db), upgrade="never")
+    con = target if plain else target.conn
+    before = con.execute("SELECT * FROM features ORDER BY id").fetchall()
+    with pytest.raises(SchemaVersionError, match=r"migrate_v1_to_v2\(\) upgrades"):
+        coalesce_multipart(target)
+    assert con.execute("SELECT * FROM features ORDER BY id").fetchall() == before
+
+
+def test_a_relation_callback_writes_back_on_a_v1_database(v1_db):
+    """`add_relation` stores nothing v1 lacks, so it works on one opened as it
+    is, and what it stored survives the upgrade."""
+
+    def move(parent, child):
+        child.seqid = "chr9"
+        child.attributes["Note"] = ["moved"]
+        return child
+
+    with FeatureDB(str(v1_db), upgrade="never") as db:
+        db.add_relation("g1", "e1", child_func=move)
+        assert [f.id for f in db.region("chr9:1-1000")] == ["e1"]
+    with FeatureDB(str(v1_db)) as db:
+        assert [f.id for f in db.region("chr9:1-1000")] == ["e1"]
+        assert db["e1"].attributes["Note"] == ["moved"]
+        assert not db.validate(level="full").violations
 
 
 def test_coalescing_reaches_the_same_state_as_a_native_strict_ingest(v1_db):
@@ -509,6 +573,32 @@ def test_coalescing_does_strip_the_suffix_when_the_base_id_is_present(tmp_path):
     assert [f.id for f in db.all_features()] == ["x"]
 
 
+def test_coalescing_files_later_segments_under_the_feature_that_survives(tmp_path):
+    """Rule 2 also reads a literal `x_1` that PRECEDES an `x` as a rename, so
+    the run's first line -- the row fusion keeps -- is `x_1`, not its `raw_id`.
+    `x`'s attribute rows were filed under `x`, the id fusion deletes, and were
+    left naming no feature: `x_1` lost its second segment's column 9."""
+    src = tmp_path / "s.gff3"
+    rows = [
+        ("chr1", "rs", "mRNA", "1", "1000", ".", "+", ".", "ID=t"),
+        ("chr1", "rs", "CDS", "100", "200", ".", "+", "0", "ID=x_1;Parent=t;note=first"),
+        ("chr1", "rs", "CDS", "800", "900", ".", "+", "2", "ID=x;Parent=t;note=second"),
+    ]
+    src.write_text("##gff-version 3\n" + "".join("\t".join(r) + "\n" for r in rows))
+    path = tmp_path / "db.duckdb"
+    create_db(str(src), str(path)).conn.close()
+    db = FeatureDB(str(path))
+    assert coalesce_multipart(db) == 1
+    assert [f.id for f in db.features_of_type("CDS")] == ["x_1"]
+    orphans = db.conn.execute(
+        "SELECT feature_id, seg_idx, key FROM attributes "
+        "WHERE feature_id NOT IN (SELECT id FROM features)"
+    ).fetchall()
+    assert orphans == []
+    assert [s.attributes["note"] for s in db["x_1"].segments] == [["first"], ["second"]]
+    assert not validate_db(db, level="full").violations
+
+
 def test_coalescing_respects_the_multipart_predicate(tmp_path):
     """It reuses the ingest resolve pass, so a run whose rows disagree on a
     constrained column is reported rather than fused."""
@@ -563,3 +653,147 @@ def test_a_refused_coalesce_leaves_the_database_as_it_was(tmp_path):
     assert state() == before
     # ...and the connection is usable, not stuck in an aborted transaction.
     assert db["x"].featuretype == "CDS"
+
+
+def test_rolling_back_a_coalesce_leaves_the_handle_answering_as_before(v1_db):
+    """Coalescing sets what the handle routes on (`_n_multipart`). Inside a
+    transaction the caller then rolls back, that must not outlive the rows."""
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    before, routing = _snapshot(db), (db._n_multipart, db._closure_max_depth)
+    db.conn.execute("BEGIN TRANSACTION")
+    assert coalesce_multipart(db) == 1
+    db.conn.execute("ROLLBACK")
+    assert _snapshot(db) == before
+    assert (db._n_multipart, db._closure_max_depth) == routing
+
+
+def test_a_connection_can_be_coalesced_as_well_as_a_handle(v1_db):
+    """The file has an R-tree, which DuckDB will not let a connection modify
+    `features` under until the spatial extension is loaded; a FeatureDB
+    loads it on open, and coalescing a plain connection does the same."""
+    migrate_v1_to_v2(v1_db)
+    con = duckdb.connect(str(v1_db))
+    try:
+        assert coalesce_multipart(con) == 1
+        assert con.execute("SELECT count(*) FROM features WHERE n_segments > 1").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_coalescing_takes_a_rename_from_the_duplicates_table(tmp_path):
+    """`merge` falls back to renaming rows that differ, and records the
+    rename in `duplicates`; coalescing reads the original id from there."""
+    db = create_db(
+        "##gff-version 3\n"
+        "chr1\trs\tmRNA\t1\t1000\t.\t+\t.\tID=t1\n"
+        "chr1\trs\tCDS\t100\t200\t.\t+\t0\tID=cds;Parent=t1\n"
+        "chr1\trs\tCDS\t800\t900\t.\t+\t2\tID=cds;Parent=t1\n",
+        str(tmp_path / "db.duckdb"),
+        from_string=True,
+        merge_strategy="merge",
+    )
+    assert db.conn.execute("SELECT original_id, new_id FROM duplicates").fetchall() == [
+        ("cds", "cds_1")
+    ]
+    assert coalesce_multipart(db) == 1
+    assert [(s.start, s.end) for s in db["cds"].segments] == [(100, 200), (800, 900)]
+    assert [c.id for c in db.children("t1")] == ["cds"]
+
+
+def test_the_cli_says_what_a_migration_applied(v1_db, capsys):
+    from gffbase.cli import main
+
+    assert main(["migrate", str(v1_db)]) == 0
+    err = capsys.readouterr().err
+    assert "schema: 1 -> 2" in err
+    assert "applied: " in err
+
+
+def test_a_connection_to_a_database_without_an_r_tree_is_coalesced_too(tmp_path, monkeypatch):
+    """Without the index there is no extension to load first."""
+    monkeypatch.setenv("GFFBASE_TEST_DISABLE_RTREE", "1")
+    path = tmp_path / "no_rtree.duckdb"
+    create_db(str(V1_SOURCE), str(path), merge_strategy="create_unique").close()
+    con = duckdb.connect(str(path))
+    try:
+        indexes = "SELECT count(*) FROM duckdb_indexes() WHERE index_name = 'features_rtree'"
+        assert con.execute(indexes).fetchone()[0] == 0
+        assert coalesce_multipart(con) == 1
+    finally:
+        con.close()
+
+
+def test_a_coalesce_that_fails_inside_the_callers_transaction_is_left_to_the_caller(
+    v1_db, monkeypatch
+):
+    """gffbase rolls back only a transaction it opened itself."""
+    import gffbase.migrate as migrate
+
+    migrate_v1_to_v2(v1_db)
+    db = FeatureDB(str(v1_db))
+    before = _snapshot(db)
+
+    def fail(con):
+        raise RuntimeError("repointing failed")
+
+    monkeypatch.setattr(migrate, "_repoint_relations", fail)
+    db.conn.execute("BEGIN TRANSACTION")
+    with pytest.raises(RuntimeError, match="repointing failed"):
+        coalesce_multipart(db)
+    db.conn.execute("ROLLBACK")  # the caller's transaction is still open
+    assert _snapshot(db) == before
+    db.close()
+
+
+def test_a_v1_handle_rolls_back_relations_added_inside_the_callers_transaction(v1_db):
+    """A v1 database read as it is still takes `add_relations()`. After a
+    rollback the handle reads its routing state again, with no v2 column to
+    read, and from `closure` itself when `meta` has no depth, as files from
+    before that key do not."""
+    db = FeatureDB(str(v1_db), upgrade="never")
+    db.conn.execute("DELETE FROM meta WHERE key = 'closure_max_depth'")
+    db.conn.execute("BEGIN TRANSACTION")
+    db.add_relations([("g1", "e1")])
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["e1", "t1"]
+    db.conn.execute("ROLLBACK")
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["t1"]
+    assert db._closure_max_depth == 2
+    db.add_relations([("g1", "e1")])
+    assert sorted(c.id for c in db.children("g1", level=1)) == ["e1", "t1"]
+    db.conn.close()
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["migrate", "coalesce"])
+def test_a_commit_that_fails_is_reported_as_itself(v1_db, upgraded):
+    """DuckDB has already rolled back a COMMIT that fails, so the ROLLBACK
+    after it failed too, and its "no transaction is active" was the error the
+    caller saw."""
+    if upgraded:
+        migrate_v1_to_v2(v1_db)
+    con = duckdb.connect(str(v1_db))
+    call = coalesce_multipart if upgraded else migrate_v1_to_v2
+    with pytest.raises(duckdb.IOException, match="no space left"):
+        call(CommitFails(con)) if upgraded else call(v1_db, con=CommitFails(con))
+    con.close()
+
+
+@pytest.mark.parametrize("upgraded", [False, True], ids=["migrate", "coalesce"])
+def test_an_interrupt_leaves_no_transaction_open(v1_db, monkeypatch, upgraded):
+    """Ctrl-C is not an `Exception`, and left the caller's connection inside
+    the transaction gffbase had opened."""
+    import gffbase.migrate as migrate
+
+    if upgraded:
+        migrate_v1_to_v2(v1_db)
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(migrate, "_repoint_relations" if upgraded else "_add_columns", interrupt)
+    con = duckdb.connect(str(v1_db))
+    with pytest.raises(KeyboardInterrupt):
+        coalesce_multipart(con) if upgraded else migrate_v1_to_v2(v1_db, con=con)
+    con.execute("BEGIN TRANSACTION")
+    con.execute("ROLLBACK")
+    con.close()

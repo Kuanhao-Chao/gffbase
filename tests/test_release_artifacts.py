@@ -65,7 +65,7 @@ def _wheel(
     requires_duckdb: str = "duckdb>=1.4.1,!=2.0.0",
 ) -> Path:
     platform = PLATFORMS[target]
-    filename = f"gffbase-{version}-cp310-abi3-{platform}.whl"
+    filename = f"gffbase-{version}-cp311-abi3-{platform}.whl"
     dist_info = f"gffbase-{version}.dist-info"
     native_suffix = ".pyd" if target == "windows-x86_64" else ".so"
     members = {
@@ -75,7 +75,7 @@ def _wheel(
             "Metadata-Version: 2.4\n"
             f"Name: {metadata_name}\n"
             f"Version: {metadata_version or version}\n"
-            "Requires-Python: >=3.10\n"
+            "Requires-Python: >=3.11\n"
             f"Requires-Dist: {requires_duckdb}\n"
             "Requires-Dist: pyarrow>=18.1\n"
             "License-File: LICENSE\n\n"
@@ -84,7 +84,7 @@ def _wheel(
             "Wheel-Version: 1.0\n"
             "Generator: test-suite\n"
             f"Root-Is-Purelib: {root_is_purelib}\n"
-            f"Tag: cp310-abi3-{platform}\n\n"
+            f"Tag: cp311-abi3-{platform}\n\n"
         ).encode(),
     }
     if include_native:
@@ -140,7 +140,7 @@ def _sdist(
             "Metadata-Version: 2.4\n"
             "Name: gffbase\n"
             f"Version: {metadata_version or version}\n"
-            "Requires-Python: >=3.10\n"
+            "Requires-Python: >=3.11\n"
             "Requires-Dist: duckdb>=1.4.1,!=2.0.0\n"
             "Requires-Dist: pyarrow>=18.1\n\n"
         ),
@@ -151,7 +151,7 @@ def _sdist(
             "[project]\n"
             'name = "gffbase"\n'
             f'version = "{version}"\n'
-            'requires-python = ">=3.10"\n'
+            'requires-python = ">=3.11"\n'
             'dependencies = ["duckdb>=1.4.1,!=2.0.0", "pyarrow>=18.1"]\n'
         ),
         f"{top}/rust/Cargo.toml": _tar_bytes(
@@ -208,7 +208,7 @@ def test_exact_five_wheels_and_sdist_validate_with_closed_target_inventory(tmp_p
 
 def test_missing_duplicate_and_extra_release_targets_fail_closed(tmp_path: Path):
     _complete_set(tmp_path)
-    (tmp_path / f"gffbase-{VERSION}-cp310-abi3-win_amd64.whl").unlink()
+    (tmp_path / f"gffbase-{VERSION}-cp311-abi3-win_amd64.whl").unlink()
     with pytest.raises(release_artifacts.ArtifactValidationError, match="target inventory"):
         release_artifacts.inspect_artifact_set(tmp_path, expected_version=VERSION)
 

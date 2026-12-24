@@ -404,6 +404,9 @@ class IngestOptions:
     #: `mode="strict"`, which is the only mode that fuses at all.
     on_multipart_conflict: str = "error"
     resolved_mode: ResolvedMode = field(init=False)
+    #: Set by `update()` on a database that gffbase 0.3 or earlier built; see
+    #: `SPACED_SEMICOLONS` in `ingest`.
+    keep_spaces: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         self.resolved_mode = resolve_mode(

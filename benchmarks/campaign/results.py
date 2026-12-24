@@ -30,7 +30,7 @@ import json
 import math
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -1048,7 +1048,7 @@ def merge_campaign(
     merged = _derive_run_local_result(
         campaign,
         by_job,
-        merged_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        merged_utc=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
     merged["results_sha256"] = model.sha256_json(merged)
     return validate_campaign_results(merged)
@@ -2217,7 +2217,7 @@ def publish_campaign(campaign_results: object, publish_root: Path) -> Path:
             "wheel_sha256": wheel["sha256"],
             "git_commit": candidate["git_commit"],
         },
-        "published_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "published_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     index_path = root / "index.json"
     with safe_io.campaign_lock(root, cast(str, projection["campaign_sha256"])):

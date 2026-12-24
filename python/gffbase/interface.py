@@ -22,8 +22,8 @@ from an on-disk ``.duckdb`` file) and exposes the legacy public surface.
 Two routing decisions are made dynamically:
 
 * ``region()`` dispatches to an R-tree-backed query when ``meta.rtree_built``
-  is true, otherwise to the multi-column B-tree path. Both queries are
-  semantically identical; only the planner choice differs.
+  is true, and otherwise filters a scan of ``features`` (the "B-tree path" of
+  the tests, though no index serves it). Both return the same features.
 * ``children()`` / ``parents()`` read from the materialized closure table
   when the requested ``level`` lies within ``meta.max_depth``, and fall back
   to a dynamic recursive CTE when a deeper traversal is requested.
@@ -31,28 +31,32 @@ Two routing decisions are made dynamically:
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
 import os
 import warnings
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, Union
+from typing import Any, NamedTuple, Union
 
 import duckdb
 
 from gffbase._dbutil import (
+    CATALOG_SCOPE,
     apply_settings,
     connect,
     default_threads,
     fetch_one,
-    in_transaction,
+    refuse_foreign,
+    refuse_sqlite,
     register,
     scalar,
     scalar_or,
     to_arrow,
     to_pandas,
     to_polars,
+    transaction_id,
 )
 from gffbase.exceptions import (
     ClosedDatabaseError,
@@ -68,7 +72,7 @@ from gffbase.modes import (
     VALIDATION_GFFUTILS,
     VALIDATION_NCBI,
 )
-from gffbase.schema import SCHEMA_VERSION, WRITE_INDEXES
+from gffbase.schema import SCHEMA_VERSION, WRITE_INDEXES, keeps_spaces
 
 _log = logging.getLogger("gffbase.interface")
 
@@ -83,6 +87,26 @@ RegionLike = Union[str, tuple, "Feature"]
 FeatureLike = Union[str, "Feature"]
 
 _SELECT_FEATURE = db_row_projection()
+
+#: From this many anchor ids up, `children_batched` and `parents_batched` read
+#: them from a staged Arrow table, as a hash semi-join, rather than from an
+#: `IN (?, ?, ...)` list, which DuckDB tests against every row it scans. Where
+#: the two cross depends on the DuckDB line. DuckDB 1.x turns a long list into
+#: a join of its own and filters the `features` scan with it, which a staged
+#: table does not get, so staging pays only from about 5,000 ids there; under
+#: DuckDB 2 it pays from about 500. Measured on MANE and GENCODE at gffbase's
+#: default 8 threads, through both relation paths and both directions: from
+#: these sizes up, no batch was more than 7% slower, and at 20,000 ids the
+#: closure path was 2-4x faster on GENCODE under 2.0.1 (1.2-2.3x under 1.5.5).
+_STAGED_ANCHORS_MIN = 500 if int(duckdb.__version__.split(".")[0]) >= 2 else 5000
+
+
+class _Anchors(NamedTuple):
+    """A batch's anchor ids as SQL: the operand of an `IN`, bound with
+    `params`."""
+
+    sql: str
+    params: list
 
 
 def _with_coordinates(features):
@@ -101,6 +125,29 @@ def _with_coordinates(features):
     from deep inside a sort key.
     """
     return [f for f in features if f.start is not None and f.end is not None]
+
+
+def _uncovered(blocks, covered):
+    """The parts of `blocks` that no interval in `covered` overlaps.
+
+    Both are 1-based closed `(start, end)` intervals. The result is in block
+    order, so with blocks sorted by start it is too.
+    """
+    covered = sorted(covered)
+    out = []
+    for start, end in blocks:
+        pos = start
+        for c_start, c_end in covered:
+            if c_start > end:
+                break
+            if c_end < pos:
+                continue
+            if c_start > pos:
+                out.append((pos, c_start - 1))
+            pos = max(pos, c_end + 1)
+        if pos <= end:
+            out.append((pos, end))
+    return out
 
 
 #: Sort keys `order_by` accepts, mapped to the SQL that implements each.
@@ -311,9 +358,9 @@ class _Chunk:
 
     __slots__ = ("ids", "orders", "pos", "windows")
 
-    def __init__(self, ids: list[str], orders: list | None = None):
+    def __init__(self, ids: list[str], orders: list):
         self.ids = ids
-        #: Each id's `file_order`, when the chunk came from feature rows.
+        #: Each id's `file_order`.
         self.orders = orders
         self.pos = {fid: n for n, fid in enumerate(ids)}
         self.windows: dict = {}
@@ -328,8 +375,6 @@ class _Chunk:
         whatever the span misses is looked up by id.
         """
         orders = self.orders
-        if orders is None:
-            return None
         run = orders[start : stop + 1]
         if any(o is None for o in run) or any(a >= b for a, b in zip(run, run[1:], strict=False)):
             return None
@@ -407,6 +452,8 @@ class FeatureDB:
         self._window_size: dict[tuple, int] = {}
         self._epoch = 0
         self._writing = 0
+        # The caller's open transaction a write went into, until it ends.
+        self._caller_txid: int | None = None
 
         if upgrade not in ("auto", "never", "error"):
             raise ValueError(f"upgrade must be 'auto', 'never' or 'error'; got {upgrade!r}")
@@ -438,6 +485,7 @@ class FeatureDB:
         # `with create_db(...) as db:` would leak the handle it was written to
         # release. `_own_conn` lets `create_db` transfer ownership explicitly
         # rather than making the rule depend on which branch ran.
+        threads: int | None = None
         if isinstance(dbfn, duckdb.DuckDBPyConnection):
             self.conn = dbfn
             self.dbfn = ":existing-connection:"
@@ -485,11 +533,11 @@ class FeatureDB:
                     f"no such database: {self.dbfn}. read_only=True cannot create one; "
                     "build it with create_db() first."
                 )
-            self.conn = connect(self.dbfn, read_only=self._read_only)
-            self._owns_conn = True if _own_conn is None else bool(_own_conn)
             # A connection this handle opened gets gffbase's thread default,
             # as an ingest's does; one the caller passed in keeps theirs.
-            self.conn.execute(f"PRAGMA threads = {default_threads()}")
+            threads = default_threads()
+            self.conn = connect(self.dbfn, read_only=self._read_only)
+            self._owns_conn = True if _own_conn is None else bool(_own_conn)
             if not existed:
                 # Undo the file DuckDB just made, so a mistyped path does not
                 # litter the working directory with empty databases.
@@ -513,6 +561,21 @@ class FeatureDB:
                 f"dbfn must be a path, DuckDB connection, or (con, stats) tuple; got {type(dbfn)!r}"
             )
 
+        try:
+            self._load(pragmas, threads)
+        except BaseException:
+            # The traceback keeps this half-made handle alive for as long as
+            # anything holds the exception, a notebook showing it included.
+            # Left open, its connection would keep the file locked against
+            # the very fix the message asks for.
+            self.close()
+            raise
+
+    def _load(self, pragmas: dict | None, threads: int | None) -> None:
+        """Check the database `conn` is on, and read what the handle needs."""
+        refuse_sqlite(self.conn, self.dbfn)
+        if threads is not None:
+            self.conn.execute(f"PRAGMA threads = {threads}")
         if pragmas:
             self.set_pragmas(pragmas)
 
@@ -527,6 +590,7 @@ class FeatureDB:
         self.mode = meta.get("mode", MODE_COMPAT)
         self.validation = meta.get("validation", VALIDATION_GFFUTILS)
         self.on_error = meta.get("on_error", ON_ERROR_RAISE)
+        self._keep_spaces = keeps_spaces(meta)
         self._rtree_built = meta.get("rtree_built", "false").lower() == "true"
         self._max_depth = int(meta.get("max_depth", "8"))
         # Defensive: confirm the R-tree index actually exists in this DB.
@@ -536,7 +600,7 @@ class FeatureDB:
         # functions (ST_Intersects, ST_MakeEnvelope, …) must be loaded into
         # the current connection — they are NOT auto-loaded by DuckDB just
         # because the index exists. If the load fails (offline HPC node, etc),
-        # gracefully fall back to the multi-column B-tree path.
+        # fall back to the scan path, which returns the same features.
         if self._rtree_built:
             try:
                 self.conn.execute("LOAD spatial")
@@ -617,21 +681,9 @@ class FeatureDB:
         raw = meta.get("schema_version")
         self._v1_shim = False
 
-        if raw is None and not self._has_gffbase_tables():
-            raise SchemaVersionError(
-                f"{self.dbfn} is not a gffbase database: it has none of the expected "
-                "tables. If you meant to create one, use create_db(source, dbfn); if "
-                "this is a gffutils SQLite database, gffbase cannot open it directly "
-                "(build a new one from the same GFF/GTF source)."
-            )
-
-        if raw is None and self._looks_unfinished():
-            raise SchemaVersionError(
-                f"{self.dbfn} has gffbase tables but no metadata at all, so it is an "
-                "incomplete database -- an ingest that failed part-way, or a file "
-                "truncated afterwards. Rebuild it with create_db(); opening it would "
-                "silently hand back an empty database that reports itself as current."
-            )
+        if raw is None:
+            # The caller's own connection may be a database they are building.
+            refuse_foreign(self.conn, self.dbfn, finished=self.dbfn != ":existing-connection:")
 
         if raw is None or raw == "1":
             # `None` covers both a genuine v1 database and one built before the
@@ -665,50 +717,6 @@ class FeatureDB:
 
         self._schema_version = int(SCHEMA_VERSION)
         self._n_multipart = self._read_n_multipart(meta)
-
-    def _has_gffbase_tables(self) -> bool:
-        """Does this database have the gffbase schema at all?
-
-        Opening something that is not a gffbase database used to fail with
-        `CatalogException: Table with name directives does not exist!` from
-        whichever query ran first -- an internal error naming an internal
-        table, for the very ordinary mistakes of mistyping a filename or
-        pointing at a gffutils SQLite file.
-        """
-        try:
-            rows = self.conn.execute(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_name IN ('features', 'meta')"
-            ).fetchall()
-        except duckdb.Error:
-            return False
-        return len(rows) >= 1
-
-    def _looks_unfinished(self) -> bool:
-        """True for a database whose tables exist but whose `meta` is empty.
-
-        That is what a failed ingest used to leave on disk: valid DuckDB, the
-        full gffbase schema, no data and no metadata. Every real database has
-        at least a `schema_version` row, because `_write_meta` is the last step
-        of a successful build -- so an empty `meta` beside a real `features`
-        table cannot be anything but an interrupted one.
-
-        Distinguished from "no `meta` table at all", which is not a gffbase
-        database and is left to fail on its own terms.
-
-        Only applied to a database opened from a PATH. A caller who hands
-        `FeatureDB` a connection they built and populated themselves is doing
-        something deliberate, and the advice this refusal gives -- rebuild it
-        with `create_db()` -- would not even apply to them.
-        """
-        if self.dbfn == ":existing-connection:":
-            return False
-        try:
-            n_meta = scalar(self.conn, "SELECT COUNT(*) FROM meta")
-            n_features = scalar(self.conn, "SELECT COUNT(*) FROM features")
-        except duckdb.Error:
-            return False
-        return n_meta == 0 and n_features == 0
 
     def _try_migrate(self) -> bool:
         """Upgrade a v1 database in place. False if the connection cannot.
@@ -756,7 +764,8 @@ class FeatureDB:
         try:
             rows = self.conn.execute(
                 "SELECT index_name FROM duckdb_indexes() "
-                "WHERE table_name = 'features' AND index_name = 'features_rtree'"
+                "WHERE table_name = 'features' AND index_name = 'features_rtree' "
+                f"AND {CATALOG_SCOPE}"
             ).fetchall()
             return bool(rows)
         except duckdb.Error:
@@ -812,6 +821,8 @@ class FeatureDB:
                 f"{op}() on a closed FeatureDB: the connection was released by close(). "
                 "Open a new FeatureDB, or use `with FeatureDB(path) as db:` to scope it."
             )
+        if self._caller_txid is not None:
+            self._settle()
 
     def _require_writable(self, op: str) -> None:
         self._require_open(op)
@@ -820,6 +831,89 @@ class FeatureDB:
                 f"{op}() writes, but this FeatureDB was opened with read_only=True. "
                 "Reopen it without read_only to modify the database."
             )
+        txid = transaction_id(self.conn)
+        if txid is not None:
+            self._caller_txid = txid
+
+    def _require_v2(self, op: str) -> None:
+        """Refuse a write a v1 database opened as it is cannot take.
+
+        Such a file lacks the tables and columns v2 writes keep in step
+        (`segments`, `id_conflicts`, `raw_id`, ...), so the write would fail
+        part-way or leave two schemas mixed in one file.
+        """
+        if self._v1_shim:
+            raise SchemaVersionError(
+                f"{op}() needs a schema v2 database and {self.dbfn} is v1. Upgrade it "
+                "with gffbase.migrate.migrate_v1_to_v2(), or reopen with upgrade='auto'."
+            )
+
+    @contextlib.contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """Make a write all or nothing.
+
+        A write is several statements, and one failing part-way -- a full
+        disk, an interrupt during the closure rebuild -- must not leave half
+        of it behind: features gone but their edges kept, or the closure
+        emptied and never rebuilt. Inside a transaction the caller opened the
+        write joins it, and the caller's commit or rollback decides (see
+        `_settle`). Call after `_require_writable`, which notes that
+        transaction.
+        """
+        if self._caller_txid is not None:
+            yield
+            return
+        saved = (self._closure_max_depth, self._n_multipart, dict(self._seqid_y_map))
+        self.conn.execute("BEGIN TRANSACTION")
+        try:
+            yield
+            self.conn.execute("COMMIT")
+        except BaseException:
+            # Suppressed: DuckDB rolls back a COMMIT that fails (a full disk)
+            # itself, and refuses everything on a connection it has
+            # invalidated. The error to report is the one that caused it.
+            with contextlib.suppress(duckdb.Error):
+                self.conn.execute("ROLLBACK")
+            # Refreshed from rows that no longer exist.
+            self._closure_max_depth, self._n_multipart, self._seqid_y_map = saved
+            raise
+
+    def _settle(self) -> None:
+        """Re-read the state a write refreshed, once the caller's transaction
+        it went into has ended.
+
+        A write refreshes what this handle keeps to route queries -- the
+        deepest closure level, the multipart count, the seqid bands -- from
+        the rows it leaves. Inside a transaction the caller opened, those rows
+        last only if the caller commits, and nothing tells gffbase which way
+        it went. So when `txid_current()` has moved on, the state is read
+        again from `meta`, which a rollback restores with everything else,
+        and answers prefetched inside the transaction are dropped. Left as it
+        was, a rolled-back delete of the last multipart feature read the
+        restored one as a single segment, and a rolled-back delete that made
+        the hierarchy shallower cut `children(level=None)` short.
+        """
+        try:
+            txid = scalar_or(self.conn, "SELECT txid_current()", None)
+        except duckdb.Error:
+            # A transaction a failed statement aborted refuses everything but
+            # ROLLBACK, which this check must not stand in the way of. The
+            # next call asks again.
+            return
+        if txid == self._caller_txid:
+            return
+        self._caller_txid = None
+        self._epoch += 1
+        meta = self._read_meta()
+        depth = meta.get("closure_max_depth")
+        if depth is None:
+            depth = scalar_or(self.conn, "SELECT MAX(depth) FROM closure", 0)
+        self._closure_max_depth = int(depth)
+        if not self._v1_shim:
+            self._n_multipart = self._read_n_multipart(meta)
+        if self._rtree_built:
+            rows = self.conn.execute("SELECT seqid, seqid_y FROM seqid_map").fetchall()
+            self._seqid_y_map = {s: int(y) for s, y in rows}
 
     def _ensure_write_indexes(self) -> None:
         """Build the indexes only writes use (see `schema.WRITE_INDEXES`).
@@ -913,6 +1007,7 @@ class FeatureDB:
             segments=segments,
             # Read column 9 the way this database's ingest did.
             compat_quotes=self.validation == VALIDATION_GFFUTILS,
+            keep_spaces=self._keep_spaces,
         )
 
     def __getitem__(self, key) -> Feature:
@@ -1236,11 +1331,10 @@ class FeatureDB:
             False (default) returns anything that OVERLAPS the interval; True
             returns only features contained entirely within it.
 
-        Which index answers the query is chosen here, not by the caller: an
-        R-tree when one was built and the interval is fully specified, the
-        multi-column B-tree otherwise. The two are semantically identical --
-        `tests/test_spatial_parity.py` asserts they return the same features --
-        so this is a planner decision, not a behavioural one.
+        The R-tree answers the query when one was built and the interval is
+        fully specified; otherwise a scan of `features` does. Both return the
+        same features (`tests/test_spatial_parity.py` checks it), so the choice
+        changes only the speed.
 
         A feature with no coordinates (a GFF row carrying `.` in columns 4 and
         5) is not in coordinate space and is never returned.
@@ -1838,6 +1932,10 @@ class FeatureDB:
         """Bulk children lookup. Returns the descendants of ALL `feature_ids`
         in a single vectorized DuckDB query.
 
+        The rows come in no particular order. Sort them by `anchor` and
+        `start`, say, if the order matters: a query over millions of rows
+        should not pay for one nobody asked for.
+
         Parameters
         ----------
         feature_ids : iterable of str | Feature
@@ -1921,9 +2019,58 @@ class FeatureDB:
         # returned all of it -- the two APIs disagreeing about the same
         # question, with no error on either side. Two copies of a decision is
         # how they drift; there is one copy now.
-        use_dynamic = self._dispatch_relation(level, ids, direction)
+        with self._anchor_set(ids) as anchors:
+            use_dynamic = self._dispatch_relation(level, anchors, direction)
+            sql, params = self._batched_relation_sql(
+                anchors,
+                use_dynamic=use_dynamic,
+                level=level,
+                featuretype=featuretype,
+                direction=direction,
+                explode_segments=explode_segments,
+            )
+            return self._materialize_batched(sql, params, format=format)
 
-        ph = ",".join("?" * len(ids))
+    @contextlib.contextmanager
+    def _anchor_set(self, ids: list[str]) -> Iterator[_Anchors]:
+        """`ids` as the operand of an `IN`: one `?` each, or from
+        `_STAGED_ANCHORS_MIN` up, a staged table, unregistered on the way out.
+
+        One name serves every call: a handle is used by one thread at a time
+        (see "One handle, one thread" in the docs), and a call reads its
+        result to the end before it returns.
+        """
+        if len(ids) < _STAGED_ANCHORS_MIN:
+            yield _Anchors("(" + ",".join("?" * len(ids)) + ")", list(ids))
+            return
+        import pyarrow as pa
+
+        # Staging comes before the batch's first query. A batch with fewer
+        # anchors replaces a result the caller left unread with that query;
+        # DuckDB 2 refuses to stage while one is, so staging replaces it too.
+        register(
+            self.conn,
+            "__staging_anchors",
+            pa.table({"id": pa.array(ids, type=pa.string())}),
+            replace_unread=True,
+        )
+        try:
+            yield _Anchors("(SELECT id FROM __staging_anchors)", [])
+        finally:
+            with contextlib.suppress(duckdb.Error):
+                self.conn.unregister("__staging_anchors")
+
+    def _batched_relation_sql(
+        self,
+        anchors: _Anchors,
+        *,
+        use_dynamic: bool,
+        level: int | None,
+        featuretype,
+        direction: str,
+        explode_segments: bool,
+    ) -> tuple[str, list]:
+        """The SQL and parameters of a batched relation query."""
         ft_where, ft_params = self._featuretype_filter(featuretype, qualifier="f")
         ft_clause = (" AND " + " AND ".join(ft_where)) if ft_where else ""
 
@@ -1950,7 +2097,7 @@ class FeatureDB:
                 WITH RECURSIVE walk(anchor, id, depth, seen) AS (
                     SELECT {edge_anchor_col}, {edge_descendant_col}, 1,
                            [{edge_anchor_col}, {edge_descendant_col}]
-                    FROM edges WHERE {edge_anchor_col} IN ({ph})
+                    FROM edges WHERE {edge_anchor_col} IN {anchors.sql}
                     UNION ALL
                     SELECT w.anchor, e.{edge_descendant_col}, w.depth + 1,
                            list_append(w.seen, e.{edge_descendant_col})
@@ -1969,7 +2116,7 @@ class FeatureDB:
                 JOIN {rel} f ON f.{id_col} = w.id
                 WHERE 1=1{depth_filter}{ft_clause}
             """
-            params: list = list(ids) + [max_walk]
+            params: list = [*anchors.params, max_walk]
             if level is not None:
                 params.append(level)
             params.extend(ft_params)
@@ -1985,14 +2132,14 @@ class FeatureDB:
                     f.score, f.strand, f.frame, f.file_order, c.depth{seg_cols}
                 FROM closure c
                 JOIN {rel} f ON f.{id_col} = c.{descendant_alias}
-                WHERE c.{anchor_alias} IN ({ph}){depth_filter}{ft_clause}
+                WHERE c.{anchor_alias} IN {anchors.sql}{depth_filter}{ft_clause}
             """
-            params = list(ids)
+            params = list(anchors.params)
             if level is not None:
                 params.append(level)
             params.extend(ft_params)
 
-        return self._materialize_batched(cte, params, format=format)
+        return cte, params
 
     @staticmethod
     def _coerce_id_list(feature_ids) -> list[str]:
@@ -2212,12 +2359,12 @@ class FeatureDB:
         )
 
     def _dispatch_relation(
-        self, level: int | None, target_id: str | Sequence[str], direction: str
+        self, level: int | None, target_id: str | Sequence[str] | _Anchors, direction: str
     ) -> bool:
         """Return True iff the caller should be served by the dynamic CTE.
 
         `target_id` is one id for the row-by-row APIs and the whole anchor
-        list for the batched ones; both go through here so the two can never
+        set for the batched ones; both go through here so the two can never
         answer the same question differently.
 
         Decision matrix:
@@ -2252,7 +2399,7 @@ class FeatureDB:
         # Cache covers most of the tree; check for overflow past the boundary.
         return self._has_overflow(target_id, direction)
 
-    def _has_overflow(self, target_id: str | Sequence[str], direction: str) -> bool:
+    def _has_overflow(self, target_id: str | Sequence[str] | _Anchors, direction: str) -> bool:
         """Are there descendants/ancestors past max_depth?
 
         `target_id` may be one id or many. For a batch the question is "does
@@ -2262,16 +2409,19 @@ class FeatureDB:
         a single `IN` query keeps the batched dispatcher at one round trip
         rather than one per anchor.
         """
-        ids = [target_id] if isinstance(target_id, str) else list(target_id)
-        if not ids:
-            return False
-        ph = ",".join("?" * len(ids))
+        if isinstance(target_id, _Anchors):
+            anchors = target_id
+        else:
+            ids = [target_id] if isinstance(target_id, str) else list(target_id)
+            if not ids:
+                return False
+            anchors = _Anchors("(" + ",".join("?" * len(ids)) + ")", ids)
         if direction == "children":
             sql = f"""
                 SELECT EXISTS (
                     SELECT 1 FROM edges e
                     JOIN closure c ON c.descendant = e.parent
-                    WHERE c.ancestor IN ({ph}) AND c.depth = ?
+                    WHERE c.ancestor IN {anchors.sql} AND c.depth = ?
                 )
             """
         else:
@@ -2279,10 +2429,10 @@ class FeatureDB:
                 SELECT EXISTS (
                     SELECT 1 FROM edges e
                     JOIN closure c ON c.ancestor = e.child
-                    WHERE c.descendant IN ({ph}) AND c.depth = ?
+                    WHERE c.descendant IN {anchors.sql} AND c.depth = ?
                 )
             """
-        return bool(scalar_or(self.conn, sql, False, [*ids, self._max_depth]))
+        return bool(scalar_or(self.conn, sql, False, [*anchors.params, self._max_depth]))
 
     def _relation_sql_dynamic(
         self,
@@ -2393,9 +2543,12 @@ class FeatureDB:
         """Delete features, and everything that referenced them.
 
         Removes the rows from `features`, `attributes`, `segments` and `edges`,
-        then rebuilds the transitive closure so no path through a deleted node
-        survives -- deleting a transcript really does remove its exons from its
-        gene's descendants.
+        and the records of how their ids were resolved, then rebuilds the
+        transitive closure so no path through a deleted node survives --
+        deleting a transcript really does remove its exons from its gene's
+        descendants. All or nothing: a failure part-way leaves the database as
+        it was, or, inside a transaction you opened, leaves the outcome to
+        your commit or rollback.
 
         Args:
             features: A feature id, a `Feature`, or an iterable of either.
@@ -2407,6 +2560,8 @@ class FeatureDB:
 
         Raises:
             ReadOnlyError: The database was opened with `read_only=True`.
+            SchemaVersionError: The database is schema v1, opened with
+                `upgrade="never"`.
 
         Example::
 
@@ -2414,32 +2569,44 @@ class FeatureDB:
             db.delete([f.id for f in db.features_of_type("CDS")])
         """
         self._require_writable("delete")
+        self._require_v2("delete")
         ids = self._coerce_ids(features)
         if not ids:
             return self
         self._ensure_write_indexes()
         placeholders = ",".join("?" * len(ids))
-        self.conn.execute(f"DELETE FROM features WHERE id IN ({placeholders})", ids)
-        self.conn.execute(f"DELETE FROM attributes WHERE feature_id IN ({placeholders})", ids)
-        # `segments` too. Without this the segment rows outlive their feature,
-        # and `segments_all` joins them straight back -- so every physical-level
-        # consumer (`export_sqlite`, the validator, `explode_segments`) would
-        # keep reporting lines of a feature the caller deleted.
-        self.conn.execute(f"DELETE FROM segments WHERE feature_id IN ({placeholders})", ids)
-        self.conn.execute(
-            f"DELETE FROM edges WHERE parent IN ({placeholders}) OR child IN ({placeholders})",
-            ids + ids,
-        )
-        # Rebuild the closure rather than deleting the rows that mention these
-        # ids. Deleting only those rows leaves behind every *transitive* row
-        # that merely ROUTED THROUGH a deleted node: remove the mRNA from
-        # gene -> mRNA -> exon and the depth-2 `gene -> exon` row survives,
-        # because it names neither the mRNA as ancestor nor as descendant. So
-        # `children(gene, level=None)` kept yielding exons of a transcript
-        # that no longer existed. `update()` already rebuilds for the same
-        # reason; deletion needs it at least as much.
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+        with self._write_transaction():
+            self.conn.execute(f"DELETE FROM features WHERE id IN ({placeholders})", ids)
+            self.conn.execute(f"DELETE FROM attributes WHERE feature_id IN ({placeholders})", ids)
+            # `segments` too. Without this the segment rows outlive their
+            # feature, and `segments_all` joins them straight back -- so every
+            # physical-level consumer (`export_sqlite`, the validator,
+            # `explode_segments`) would keep reporting lines of a feature the
+            # caller deleted.
+            self.conn.execute(f"DELETE FROM segments WHERE feature_id IN ({placeholders})", ids)
+            self.conn.execute(
+                f"DELETE FROM edges WHERE parent IN ({placeholders}) OR child IN ({placeholders})",
+                ids + ids,
+            )
+            # How each id was resolved at ingest. Left behind, a record names
+            # a feature that no longer exists, `validate` reports it (INV-13),
+            # and a strict database's `update()`, which validates before it
+            # commits, refused every later update.
+            self.conn.execute(
+                f"DELETE FROM id_conflicts WHERE resolved_id IN ({placeholders})", ids
+            )
+            self.conn.execute(f"DELETE FROM duplicates WHERE new_id IN ({placeholders})", ids)
+            # Rebuild the closure rather than deleting the rows that mention
+            # these ids. Deleting only those rows leaves behind every
+            # *transitive* row that merely ROUTED THROUGH a deleted node:
+            # remove the mRNA from gene -> mRNA -> exon and the depth-2
+            # `gene -> exon` row survives, because it names neither the mRNA
+            # as ancestor nor as descendant. So `children(gene, level=None)`
+            # kept yielding exons of a transcript that no longer existed.
+            # `update()` already rebuilds for the same reason; deletion needs
+            # it at least as much.
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     def _rebuild_closure(self) -> None:
@@ -2531,11 +2698,7 @@ class FeatureDB:
         unknown = sorted(set(kwargs) - _update.UPDATE_KWARGS)
         if unknown:
             raise TypeError(f"update() got unexpected keyword argument(s): {unknown}")
-        if self._v1_shim:
-            raise SchemaVersionError(
-                f"update() needs a schema v2 database and {self.dbfn} is v1. Upgrade it "
-                "with gffbase.migrate.migrate_v1_to_v2(), or reopen with upgrade='auto'."
-            )
+        self._require_v2("update")
         options = IngestOptions(
             **kwargs,
             dialect=None if kwargs.get("force_dialect_check") else dict(self.dialect),
@@ -2543,6 +2706,7 @@ class FeatureDB:
             validation=self.validation,
             on_error=self.on_error,
         )
+        options.keep_spaces = self._keep_spaces
         path, cleanup = _update.source_path(data, options.from_string)
         if path is None:
             return self
@@ -2555,36 +2719,17 @@ class FeatureDB:
             return self
         # Before the transaction, so the index outlives a rollback.
         self._ensure_write_indexes()
-        # All or nothing. A failure part-way -- a constraint, a full disk, an
-        # interrupt -- must not leave half an update behind. If the caller
-        # already has a transaction open, it owns the outcome: the update
-        # joins it, and the caller's commit or rollback decides. (Asking by
-        # issuing `BEGIN` would not do: a failed statement aborts the
-        # caller's transaction.)
-        began = not in_transaction(self.conn)
-        if began:
-            self.conn.execute("BEGIN TRANSACTION")
-        saved = (self._closure_max_depth, self._n_multipart, dict(self._seqid_y_map))
         try:
-            _update.merge(self, stage, options)
-            self._rebuild_closure()
-            self._refresh_depth_meta()
-            if options.resolved_mode.validation == VALIDATION_NCBI:
-                # A strict database promises it passes validation; an update
-                # must not quietly break that.
-                from gffbase.validate import validate_db
+            with self._write_transaction():
+                _update.merge(self, stage, options)
+                self._rebuild_closure()
+                self._refresh_depth_meta()
+                if options.resolved_mode.validation == VALIDATION_NCBI:
+                    # A strict database promises it passes validation; an
+                    # update must not quietly break that.
+                    from gffbase.validate import validate_db
 
-                validate_db(self.conn, level="fast", raise_on_error=True)
-        except BaseException:
-            if began:
-                self.conn.execute("ROLLBACK")
-                # The in-memory state was refreshed from rows that no longer
-                # exist.
-                self._closure_max_depth, self._n_multipart, self._seqid_y_map = saved
-            raise
-        else:
-            if began:
-                self.conn.execute("COMMIT")
+                    validate_db(self.conn, level="fast", raise_on_error=True)
         finally:
             stage.close()
         return self
@@ -2598,6 +2743,7 @@ class FeatureDB:
         derives ids from `id_spec` instead, so it cannot serve here.
         """
         self._require_writable("_insert")
+        self._require_v2("_insert")
         from gffbase.feature import ParsedFeature
         from gffbase.ingest import _ArrowBatchBuilder
 
@@ -2611,50 +2757,43 @@ class FeatureDB:
         builder = _ArrowBatchBuilder(seqid_map, has_spatial=bool(self._rtree_built))
         order = scalar_or(self.conn, "SELECT COALESCE(MAX(file_order), 0) FROM features", 0)
 
-        if isinstance(data, FeatureDB):
-            data = list(data.all_features())
         for feat in data:
+            if not isinstance(feat, Feature):
+                raise TypeError(f"_insert() takes a Feature, not {type(feat).__name__}")
             order += 1
-            if isinstance(feat, Feature):
-                blob = (
-                    feat._attributes_blob
-                    if feat._attributes_blob is not None
-                    else feat._format_attributes().encode("utf-8")
+            blob = (
+                feat._attributes_blob
+                if feat._attributes_blob is not None
+                else feat._format_attributes().encode("utf-8")
+            )
+            pairs = [(k, v, i) for k, vs in feat.attributes.items() for i, v in enumerate(vs)]
+            pf = ParsedFeature(
+                seqid=feat.seqid,
+                source=feat.source,
+                featuretype=feat.featuretype,
+                start=feat.start,
+                end=feat.end,
+                score=feat.score,
+                strand=feat.strand,
+                frame=feat.frame,
+                attributes_blob=blob,
+                attributes_pairs=pairs,
+                extra=list(feat.extra),
+            )
+            builder.append(feat.id or f"{feat.featuretype}_{order}", pf, order)
+        with self._write_transaction():
+            builder.flush_into(self.conn)
+            new_bands = [(k, v) for k, v in seqid_map.items() if k not in known]
+            if new_bands:
+                self.conn.executemany(
+                    "INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", new_bands
                 )
-                pairs = [(k, v, i) for k, vs in feat.attributes.items() for i, v in enumerate(vs)]
-                pf = ParsedFeature(
-                    seqid=feat.seqid,
-                    source=feat.source,
-                    featuretype=feat.featuretype,
-                    start=feat.start,
-                    end=feat.end,
-                    score=feat.score,
-                    strand=feat.strand,
-                    frame=feat.frame,
-                    attributes_blob=blob,
-                    attributes_pairs=pairs,
-                    extra=list(feat.extra),
-                )
-                fid = feat.id or f"{feat.featuretype}_{order}"
-            elif isinstance(feat, ParsedFeature):
-                pf = feat
-                fid = next(
-                    (v for k, v, _ in pf.attributes_pairs if k == "ID"),
-                    f"{pf.featuretype}_{order}",
-                )
-            else:
-                raise TypeError(f"_insert() does not accept {type(feat)!r}")
-            builder.append(fid, pf, order)
-        builder.flush_into(self.conn)
-        new_bands = [(k, v) for k, v in seqid_map.items() if k not in known]
-        if new_bands:
-            self.conn.executemany("INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", new_bands)
-        if self._rtree_built:
-            self._seqid_y_map = seqid_map
-        # Rebuild from edges, then re-read the statistics the dispatcher routes
-        # on -- an insert can introduce the first multipart feature.
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+            if self._rtree_built:
+                self._seqid_y_map = seqid_map
+            # Rebuild from edges, then re-read the statistics the dispatcher
+            # routes on -- an insert can introduce the first multipart feature.
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     def add_relation(
@@ -2672,6 +2811,13 @@ class FeatureDB:
         A string id is resolved to a `Feature` first, so callbacks fire whether
         the caller passed objects or ids -- they used to be skipped silently
         for ids.
+
+        A feature with several segments shows the attributes of its first. An
+        attribute the callback sets or removes is set or removed on every
+        segment, and the others stay as each segment has them. Its `start`,
+        `end`, `score` and `frame` differ between segments, so changing one of
+        them raises `ValueError`. Returning a feature the database does not
+        have raises `FeatureNotFoundError`. Either way nothing is stored.
         """
         return self.add_relations(
             [(parent, child)], level=level, parent_func=parent_func, child_func=child_func
@@ -2717,12 +2863,15 @@ class FeatureDB:
                 if updated is not None:
                     touched[_require_feature_id(updated)] = updated
 
-        self.conn.executemany("INSERT INTO edges(parent, child) VALUES (?, ?)", edges)
-        for feature in touched.values():
-            self._write_back(feature)
-
-        self._rebuild_closure()
-        self._refresh_depth_meta()
+        if touched:
+            # Before the transaction, so the index outlives a rollback.
+            self._ensure_write_indexes()
+        with self._write_transaction():
+            self.conn.executemany("INSERT INTO edges(parent, child) VALUES (?, ?)", edges)
+            for feature in touched.values():
+                self._write_back(feature)
+            self._rebuild_closure()
+            self._refresh_depth_meta()
         return self
 
     @_mutates
@@ -2745,8 +2894,29 @@ class FeatureDB:
         cannot go stale behind the B-tree (INV-8).
         """
         fid = _require_feature_id(feature)
-        blob = feature._format_attributes().encode("utf-8")
+        extra = ", n_segments" if self._n_multipart else ""
+        stored = fetch_one(
+            self.conn, f"SELECT {_SELECT_FEATURE}{extra} FROM features WHERE id = ?", [fid]
+        )
+        if stored is None:
+            # The UPDATE below would match nothing, and the INSERT after it
+            # would leave attribute rows that belong to no feature.
+            raise FeatureNotFoundError(fid)
         self._ensure_write_indexes()
+        if extra and stored[-1] > 1:
+            blob = self._write_back_segments(feature, stored[:-1])
+        else:
+            blob = feature._format_attributes().encode("utf-8")
+            self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
+            rows = [
+                [fid, key, value, idx]
+                for key, values in feature.attributes.items()
+                for idx, value in enumerate(values)
+            ]
+            if rows:
+                self.conn.executemany(
+                    "INSERT INTO attributes(feature_id, key, value, idx) VALUES (?, ?, ?, ?)", rows
+                )
         self.conn.execute(
             'UPDATE features SET seqid = ?, source = ?, featuretype = ?, start = ?, "end" = ?, '
             "score = ?, strand = ?, frame = ?, attributes_blob = ? WHERE id = ?",
@@ -2763,22 +2933,84 @@ class FeatureDB:
                 fid,
             ],
         )
-        self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
-        rows = [
-            [fid, key, value, idx]
-            for key, values in feature.attributes.items()
-            for idx, value in enumerate(values)
-        ]
-        if rows:
-            self.conn.executemany(
-                "INSERT INTO attributes(feature_id, key, value, idx) VALUES (?, ?, ?, ?)", rows
-            )
+        if feature.seqid != stored[1]:
+            self._move_to_sequence(fid, feature.seqid)
         if self._rtree_built:
             self.conn.execute(
                 'UPDATE features SET bbox = CASE WHEN start IS NULL OR "end" IS NULL THEN NULL '
                 'ELSE ST_MakeEnvelope(start, seqid_y, "end", seqid_y + 1) END WHERE id = ?',
                 [fid],
             )
+
+    def _write_back_segments(self, feature: Feature, row) -> bytes:
+        """Carry the edits to a multipart feature over to its segments, and
+        return the column 9 to store on the feature: segment 0's.
+
+        `feature.attributes` are segment 0's, so storing them as they are would
+        lose what the other segments have of their own. The edit is what
+        differs from the stored `row`, and that is applied to each segment.
+        """
+        fid = feature.id
+        parts = self.conn.execute(
+            'SELECT feature_id, seg_idx, start, "end", score, frame, '
+            "attributes_blob, extra_blob, file_order "
+            "FROM segments WHERE feature_id = ? ORDER BY seg_idx",
+            [fid],
+        ).fetchall()
+        stored = self._build_feature(row, parts)
+        for column in ("start", "end", "score", "frame"):
+            if getattr(feature, column) != getattr(stored, column):
+                raise ValueError(
+                    f"add_relation() cannot change the {column} of {fid!r}, which has "
+                    f"{len(parts)} segments, each with its own."
+                )
+        # From `items()`, whose values are lists whatever `always_return_list` is.
+        old, new = dict(stored.attributes.items()), dict(feature.attributes.items())
+        changed = {key: values for key, values in new.items() if old.get(key) != values}
+        removed = [key for key in old if key not in new]
+        if not changed and not removed:
+            return bytes(row[9])
+
+        blobs = []
+        for segment in stored.segments:
+            for key in removed:
+                segment.attributes.pop(key, None)
+            for key, values in changed.items():
+                segment.attributes[key] = list(values)
+            blobs.append(segment._format_attributes().encode("utf-8"))
+        self.conn.executemany(
+            "UPDATE segments SET attributes_blob = ?, attrs_same_as_seg0 = ? "
+            "WHERE feature_id = ? AND seg_idx = ?",
+            [[blob, blob == blobs[0], fid, i] for i, blob in enumerate(blobs)],
+        )
+        self.conn.execute("DELETE FROM attributes WHERE feature_id = ?", [fid])
+        rows = [
+            [fid, key, value, idx, i]
+            for i, segment in enumerate(stored.segments)
+            if i == 0 or blobs[i] != blobs[0]
+            for key, values in segment.attributes.items()
+            for idx, value in enumerate(values)
+        ]
+        if rows:
+            self.conn.executemany(
+                "INSERT INTO attributes(feature_id, key, value, idx, seg_idx) "
+                "VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+        return blobs[0]
+
+    def _move_to_sequence(self, fid: str, seqid: str) -> None:
+        """File a feature under the band of `seqid`, giving a sequence the
+        database has not seen the next one, as ingest does."""
+        band = scalar_or(self.conn, "SELECT seqid_y FROM seqid_map WHERE seqid = ?", None, [seqid])
+        if band is None:
+            band = scalar(self.conn, "SELECT COALESCE(MAX(seqid_y), -1) + 1 FROM seqid_map")
+            self.conn.execute("INSERT INTO seqid_map (seqid, seqid_y) VALUES (?, ?)", [seqid, band])
+        if self._rtree_built:
+            self._seqid_y_map[seqid] = int(band)
+        self.conn.execute("UPDATE features SET seqid_y = ? WHERE id = ?", [band, fid])
+        if self._n_multipart:
+            self.conn.execute("UPDATE segments SET seqid_y = ? WHERE feature_id = ?", [band, fid])
 
     @staticmethod
     def _coerce_ids(features) -> list[str]:
@@ -2910,7 +3142,6 @@ class FeatureDB:
 
         accum: Feature | None = None
         components: list[Feature] = []
-        last_id: str | None = None
 
         for f in _with_coordinates(features):
             if accum is None:
@@ -2919,7 +3150,7 @@ class FeatureDB:
                 # run with it. Without this pre-pass such a feature was
                 # silently accumulated into the next run.
                 if all(pred(f, f, components) for pred in merge_criteria):
-                    accum, components, last_id = f, [f], None
+                    accum, components = f, [f]
                 else:
                     yield _finalize_merge(f, no_children)
                 continue
@@ -2931,22 +3162,21 @@ class FeatureDB:
                     components.append(accum)
                 else:
                     yield _finalize_merge(accum, no_children)
-                    accum, last_id = f, None
+                    accum = f
                     continue
 
             if not all(pred(accum, f, components) for pred in merge_criteria):
                 yield _finalize_merge(accum, components)
-                accum, components, last_id = f, [], None
+                accum, components = f, []
                 continue
 
             if len(components) == 1:
                 # About to merge for real, so stop mutating the caller's
                 # feature and take a copy with an identity of its own.
                 accum = self._clone_for_merge(accum)
-                if not last_id:
-                    last_id = self._next_autoincrement_id(accum.featuretype)
-                accum.id = last_id
-                accum.attributes["ID"] = last_id
+                new_id = self._next_autoincrement_id(accum.featuretype)
+                accum.id = new_id
+                accum.attributes["ID"] = new_id
             components.append(f)
 
             # Ambiguity flags: where the components disagree, say so rather
@@ -3230,18 +3460,28 @@ class FeatureDB:
             feature: The parent, as an id or a `Feature`.
             block_featuretype: Child types that become BED blocks (exons).
             thick_featuretype: Child types that define the thick region
-                (coding sequence).
-            thin_featuretype: Child types that define the thin region. When
-                given, it is honoured rather than inferred.
-            name_field: Attribute used for BED column 4. Falls back to the
-                feature id when absent.
+                (coding sequence): it runs from the first one's start to the
+                last one's end.
+            thin_featuretype: Child types that define the thin region
+                (untranslated sequence), in place of `thick_featuretype`,
+                which must then be None. The thick region is then the block
+                bases that none of them covers.
+            name_field: Attribute used for BED column 4; `.` when the
+                feature has no such attribute.
             color: RGB string for column 9, e.g. `"255,0,0"`.
 
         Returns:
             A tab-separated BED12 line, without a trailing newline.
 
+        Raises:
+            ValueError: Both `thick_featuretype` and `thin_featuretype` were
+                given, the feature has no coordinates, or its blocks do not
+                start at its start and end at its end.
+
         Note:
-            A feature with no thick children is emitted as entirely thick.
+            A feature with no thick children, or no thin ones, is emitted as
+            entirely thick. One whose thin children cover every block has no
+            thick part: thickStart and thickEnd are both chromStart.
             `blockSizes` and `blockStarts` carry no trailing comma.
 
         Example::
@@ -3267,43 +3507,11 @@ class FeatureDB:
         chrom_start = feature.start - 1
         chrom_end = feature.end
 
-        if thin_featuretype:
-            # The complement of `thick`: the caller names the UNtranslated
-            # parts, and the thick span is what lies between them. Accepted and
-            # silently ignored before, so `thin_featuretype=["UTR"]` returned a
-            # record with the thick span covering the whole feature.
-            thin = _with_coordinates(
-                self.children(feature, featuretype=list(thin_featuretype), order_by="start")
-            )
-            if thin:
-                thick_start, thick_end = thin[0].end, thin[-1].start - 1
-            else:
-                thick_start, thick_end = feature.start, feature.end
-        else:
-            thick = _with_coordinates(
-                self.children(feature, featuretype=list(thick_featuretype), order_by="start")
-            )
-            if thick:
-                thick_start, thick_end = thick[0].start - 1, thick[-1].end
-            else:
-                # No CDS: the oracle marks the whole feature thick, using its
-                # 1-based start. Collapsing both to `chrom_start` -- which this
-                # did -- renders an entirely thin feature, the opposite claim.
-                thick_start, thick_end = feature.start, feature.end
-
-        try:
-            name_value = feature.attributes[name_field][0]
-        except (KeyError, IndexError):
-            name_value = "."
-        score = feature.score if feature.score not in (".", "") else "0"
-        # `.` is a legal BED strand and means "unstranded". Rewriting it to `+`
-        # asserts an orientation the source did not have.
-        strand = feature.strand if feature.strand in ("+", "-") else "."
-        rgb = (color or "0,0,0").replace(" ", "").strip()
         # BED12 requires blockCount to equal the number of entries in
         # blockSizes and blockStarts, so a block with missing coordinates has
-        # to drop out of all three together, not just the two lists.
-        sized = [(b.start, b.end) for b in blocks if b.start is not None and b.end is not None]
+        # to drop out of all three together, not just the two lists --
+        # `_with_coordinates` above drops it.
+        sized = [(b.start, b.end) for b in blocks]
         if not sized:
             # A feature with no block children is one block: itself.
             sized = [(feature.start, feature.end)]
@@ -3327,6 +3535,54 @@ class FeatureDB:
                 f"End of last exon ({last_end}) does not match end of feature ({feature.end})"
             )
 
+        if thin_featuretype:
+            # The caller names the untranslated parts, so the thick span is
+            # the block bases none of them covers. gffutils documents a
+            # shortcut instead -- thickStart at the first thin row's end,
+            # thickEnd before the last one's start -- which holds only with
+            # one thin row at each end: a UTR on one side only gave an
+            # inverted span, and a UTR split across exons, a row per exon in
+            # a GTF, put the span in the wrong place. Subtracting segments
+            # rather than spans keeps a fused UTR exact whatever its shape.
+            thin = _with_coordinates(
+                self.children(feature, featuretype=list(thin_featuretype), order_by="start")
+            )
+            if thin:
+                untranslated = [
+                    (s.start, s.end) for f in thin for s in _with_coordinates(f.segments)
+                ]
+                coding = _uncovered(sized, untranslated)
+                if coding:
+                    thick_start = min(s for s, _ in coding) - 1
+                    thick_end = max(e for _, e in coding)
+                else:
+                    # Every block base is thin. UCSC's BED definition: "When
+                    # there is no thick part, thickStart and thickEnd are
+                    # usually set to the chromStart position."
+                    thick_start = thick_end = chrom_start
+            else:
+                thick_start, thick_end = feature.start, feature.end
+        else:
+            thick = _with_coordinates(
+                self.children(feature, featuretype=list(thick_featuretype), order_by="start")
+            )
+            if thick:
+                thick_start, thick_end = thick[0].start - 1, thick[-1].end
+            else:
+                # No CDS: the oracle marks the whole feature thick, using its
+                # 1-based start. Collapsing both to `chrom_start` -- which this
+                # did -- renders an entirely thin feature, the opposite claim.
+                thick_start, thick_end = feature.start, feature.end
+
+        try:
+            name_value = feature.attributes[name_field][0]
+        except (KeyError, IndexError):
+            name_value = "."
+        score = feature.score if feature.score not in (".", "") else "0"
+        # `.` is a legal BED strand and means "unstranded". Rewriting it to `+`
+        # asserts an orientation the source did not have.
+        strand = feature.strand if feature.strand in ("+", "-") else "."
+        rgb = (color or "0,0,0").replace(" ", "").strip()
         block_count = len(sized)
         # No trailing comma. UCSC tolerates one, but the oracle emits none and
         # a differential comparison sees every line as different.
@@ -3522,9 +3778,7 @@ class FeatureDB:
     _WINDOW_FIRST = 32
     _WINDOW_MAX = 1024
 
-    def _enter_chunk(
-        self, ids: list[str], previous: _Chunk | None, orders: list | None = None
-    ) -> _Chunk:
+    def _enter_chunk(self, ids: list[str], previous: _Chunk | None, orders: list) -> _Chunk:
         """Record a stream's newly fetched chunk as live, retiring its last."""
         self._leave_chunk(previous)
         chunk = _Chunk(ids, orders)
@@ -3763,9 +4017,9 @@ class FeatureDB:
         happens in `finally`, which runs on exhaustion, on `break` (the
         generator is closed) and when an abandoned generator is collected;
         `close()` closes every cursor, busy or idle. One consequence: a
-        stream does not see writes made on `self.conn` inside an explicit,
-        uncommitted transaction. gffbase opens one only in `migrate`, which
-        does not stream.
+        stream does not see writes made on `self.conn` in a transaction that
+        has not committed, a caller's or the one a write runs in
+        (`_write_transaction`). No gffbase write reads through a stream.
         """
         self._require_open("query")
         cur = self._idle_cursors.pop() if self._idle_cursors else self.conn.cursor()

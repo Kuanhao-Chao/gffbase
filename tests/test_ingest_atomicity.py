@@ -105,7 +105,8 @@ def test_an_interrupt_mid_ingest_leaves_nothing(tmp_path, monkeypatch):
     def interrupt(*_args, **_kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(ingest_mod, "resolve_multipart", interrupt)
+    # A step every mode runs, after the load has written rows.
+    monkeypatch.setattr(ingest_mod, "_add_features_primary_key", interrupt)
     out = tmp_path / "db.duckdb"
     with pytest.raises(KeyboardInterrupt):
         create_db(_write(tmp_path, GOOD), str(out))

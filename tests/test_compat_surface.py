@@ -479,6 +479,53 @@ def test_integration_modules_import_without_their_dependency():
     assert plotting.Gene is not None
 
 
+requires_plotting = pytest.mark.skipif(
+    importlib.util.find_spec("pybedtools") is None
+    or importlib.util.find_spec("matplotlib") is None,
+    reason="needs the [plot] extra (pybedtools and matplotlib)",
+)
+
+PLOT_SRC = (
+    "chr1\ts\tgene\t100\t900\t.\t+\t.\tID=g1\n"
+    "chr1\ts\tmRNA\t100\t900\t.\t+\t.\tID=t1;Parent=g1\n"
+    "chr1\ts\tfive_prime_UTR\t100\t199\t.\t+\t.\tID=u5;Parent=t1\n"
+    "chr1\ts\tCDS\t200\t800\t.\t+\t0\tID=c1;Parent=t1\n"
+    "chr1\ts\tthree_prime_UTR\t801\t900\t.\t+\t.\tID=u3;Parent=t1\n"
+)
+
+
+@requires_plotting
+def test_a_gene_is_drawn_as_one_track_per_kind_it_has():
+    """Transcript, UTRs and CDS, each a collection centred on one baseline.
+    The UTR names are a parameter: the default is GTF's spelling, so this
+    GFF3's UTRs draw only when named."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from gffbase.contrib.plotting import Gene
+
+    db = create_db(PLOT_SRC, ":memory:", from_string=True)
+    gene = Gene(db, "g1", utrs=("five_prime_UTR", "three_prime_UTR"))
+    assert len(gene.tracks) == 3
+    assert gene.max_y == pytest.approx(0.7)
+    fig, ax = plt.subplots()
+    try:
+        gene.add_to_ax(ax)
+        assert len(ax.collections) == 3
+    finally:
+        plt.close(fig)
+    assert len(Gene(db, "g1").tracks) == 2
+
+
+def test_drawing_without_the_plot_extra_says_what_to_install(monkeypatch):
+    import gffbase.contrib.plotting as plotting
+
+    monkeypatch.setattr(plotting, "_HAVE_TRACK", False)
+    with pytest.raises(ImportError, match=r"pip install 'gffbase\[plot\]'"):
+        plotting.Gene(None, "g1")
+
+
 def test_biopython_round_trip_is_exact():
     """`Feature -> SeqFeature -> Feature` must not lose a column.
 
@@ -495,6 +542,23 @@ def test_biopython_round_trip_is_exact():
         original = feature_from_line(line)
         restored = from_seqfeature(to_seqfeature(original))
         assert str(restored) == str(original), strand
+
+
+def test_biopython_takes_a_gff_line_as_well_as_a_feature():
+    pytest.importorskip("Bio")
+    from gffbase.biopython_integration import to_seqfeature
+    from gffbase.feature import feature_from_line
+
+    line = "chr1\tsrc\tgene\t10\t20\t.\t+\t.\tID=g1"
+    assert to_seqfeature(line).qualifiers == to_seqfeature(feature_from_line(line)).qualifiers
+
+
+def test_biopython_integration_without_biopython_says_what_to_install(monkeypatch):
+    import gffbase.biopython_integration as bio
+
+    monkeypatch.setattr(bio, "_HAVE_BIOPYTHON", False)
+    with pytest.raises(ImportError, match=r"pip install 'gffbase\[biopython\]'"):
+        bio.to_seqfeature("chr1\tsrc\tgene\t10\t20\t.\t+\t.\tID=g1")
 
 
 def test_biopython_carries_the_non_seqfeature_columns():
@@ -758,6 +822,87 @@ def test_url_iterator_refuses_a_non_url():
         _UrlIterator("/local/path.gff3")
 
 
+def _fake_download(monkeypatch, payload: bytes) -> list[str]:
+    """Serve `payload` for any URL, and record the temp files written."""
+    import io
+    import tempfile
+
+    class _Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    made: list[str] = []
+    real = tempfile.NamedTemporaryFile
+
+    def recording(*args, **kwargs):
+        handle = real(*args, **kwargs)
+        made.append(handle.name)
+        return handle
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, *a, **k: _Response(payload))
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", recording)
+    return made
+
+
+def test_a_url_iterator_used_in_a_with_block_deletes_its_download(monkeypatch):
+    from gffbase.iterators import _UrlIterator
+
+    made = _fake_download(monkeypatch, b"chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n")
+    with _UrlIterator("http://example.com/x.gff3") as it:
+        assert [f.attributes["ID"] for f in it] == [["g1"]]
+        assert os.path.exists(made[0])
+    assert not os.path.exists(made[0])
+
+
+def test_a_url_iterator_that_cannot_start_deletes_its_download(monkeypatch):
+    """Whatever stops the parser starting, under either engine."""
+    from gffbase import iterators
+    from gffbase.iterators import _UrlIterator
+
+    made = _fake_download(monkeypatch, b"chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n")
+
+    def cannot_start(self, *args, **kwargs):
+        raise RuntimeError("the parser could not start")
+
+    monkeypatch.setattr(iterators._DataIterator, "__init__", cannot_start)
+    with pytest.raises(RuntimeError, match="could not start"):
+        _UrlIterator("http://example.com/x.gff3")
+    assert len(made) == 1
+    assert not os.path.exists(made[0])
+
+
+def test_feature_from_line_lenient_takes_spaces_and_surrounding_blank_lines():
+    """`strict=False` is for hand-written test data, as in gffutils."""
+    from gffbase.feature import feature_from_line
+
+    f = feature_from_line("\n   chr1  s  gene  1  9  .  +  .  ID=g1;Name=a b\n\n", strict=False)
+    assert str(f) == "chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1;Name=a b"
+    with pytest.raises(ValueError, match="expected exactly one non-blank line, got 2"):
+        feature_from_line("chr1\ts\tgene\t1\t9\t.\t+\t.\tID=g1\n" * 2, strict=False)
+
+
+def test_feature_from_line_renders_in_the_dialect_it_is_given():
+    from gffbase.feature import feature_from_line
+
+    gtf = {"fmt": "gtf", "field separator": "; ", "keyval separator": " "}
+    gtf.update({"quoted GFF2 values": True, "trailing semicolon": True})
+    f = feature_from_line('chr1\ts\texon\t1\t9\t.\t+\t.\tgene_id "G1"', dialect=gtf)
+    assert str(f).endswith('\tgene_id "G1";')
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [{"gene": 5}, {5: "ID"}, {"gene": ["ID", 5]}, [":no_such_column:"], {"gene": ":attributes:"}],
+)
+def test_an_id_spec_the_rust_producer_cannot_take_goes_to_the_python_loop(spec):
+    from gffbase._options import native_id_spec
+
+    assert native_id_spec(spec) is None
+
+
 def test_feature_iterator_next_protocol(db):
     """`__next__` is separate from `__iter__` here and had no test."""
     from gffbase.iterators import _FeatureIterator
@@ -1011,3 +1156,27 @@ def test_featuredb_contains_returns_false_for_a_missing_id(db):
     """
     assert "g1" in db
     assert "no_such_feature" not in db
+
+
+def test_to_bed12_takes_a_feature_as_well_as_an_id():
+    from gffbase import create_db, example_filename
+    from gffbase.convert import to_bed12
+
+    db = create_db(example_filename("gencode-v19.gtf"), ":memory:")
+    tx = "ENST00000456328.2"
+    line = to_bed12(db[tx], db, name_field="transcript_id")
+    assert line == to_bed12(tx, db, name_field="transcript_id")
+    assert line.split("\t")[:4] == ["chr1", "11868", "14409", tx]
+    db.close()
+
+
+def test_a_creator_builds_its_database_when_first_asked_for_it(tmp_path):
+    """gffutils' `_DBCreator.db` property, read before `create()`."""
+    from gffbase import example_filename
+    from gffbase.create import _GFFDBCreator
+
+    creator = _GFFDBCreator(example_filename("hierarchy.gff3"), str(tmp_path / "c.duckdb"))
+    db = creator.db
+    assert db is creator.db
+    assert db.count_features_of_type() > 0
+    db.close()

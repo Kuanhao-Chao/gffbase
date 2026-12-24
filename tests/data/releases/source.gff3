@@ -1,0 +1,12 @@
+##gff-version 3
+chr1	ref	gene	100	900	.	+	.	ID=g1;Name=alpha;Alias=a1,a2
+chr1	ref	mRNA	100	900	.	+	.	ID=t1;Parent=g1
+chr1	ref	exon	100	200	.	+	.	ID=e1;Parent=t1
+chr1	ref	exon	800	900	.	+	.	ID=e2;Parent=t1
+chr1	ref	CDS	120	200	.	+	0	ID=cds1;Parent=t1;product=kinase%2C type 2
+chr1	ref	CDS	800	880	.	+	0	ID=cds1;Parent=t1;product=kinase%2C type 2
+chr2	ref	gene	50	700	1.5	-	.	ID=g2;Name=beta;Note=caf%C3%A9
+chr2	ref	mRNA	50	700	.	-	.	ID=t2;Parent=g2
+chr2	ref	mRNA	50	300	.	-	.	ID=t3;Parent=g2
+chr2	ref	exon	50	300	.	-	.	ID=e3;Parent=t2,t3
+chr2	ref	exon	600	700	.	-	.	ID=e4;Parent=t2
