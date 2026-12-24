@@ -346,6 +346,8 @@ STAGED_CASES = {
 
 @pytest.mark.parametrize("case", sorted(STAGED_CASES))
 def test_staged_anchors_answer_as_a_placeholder_each_does(hier_db, monkeypatch, staged_names, case):
+    if "polars" in case:
+        pytest.importorskip("polars")
     monkeypatch.setattr(interface, "_STAGED_ANCHORS_MIN", 10**9)
     listed = STAGED_CASES[case](hier_db)
     assert staged_names == []

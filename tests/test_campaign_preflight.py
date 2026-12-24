@@ -529,7 +529,7 @@ def test_candidate_wheel_is_hashed_from_a_no_follow_snapshot(tmp_path: Path) -> 
     assert identity["path"] == str(wheel)
     assert identity["bytes"] == wheel.stat().st_size
     assert identity["sha256"] == hashlib.sha256(wheel.read_bytes()).hexdigest()
-    alias = tmp_path / "gffbase-0.3.0-cp311-abi3-manylinux_x86_64.whl"
+    alias = tmp_path / "gffbase-0.3.0-cp312-abi3-manylinux_x86_64.whl"
     alias.symlink_to(wheel)
     with pytest.raises(model.CampaignError, match="symlink"):
         preflight.verify_candidate_wheel(alias)

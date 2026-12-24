@@ -128,7 +128,12 @@ if not (REPO_ROOT / "docs" / "source").is_dir():
 # these deliberately external packages. Internal typos and missing transitive
 # dependencies must fail: both previously disappeared behind the blanket
 # ``except ModuleNotFoundError: skip`` below.
-OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"datasets", "gffutils", "torch"})
+OPTIONAL_TOP_LEVEL_IMPORTS = frozenset({"datasets", "gffutils", "pyfaidx", "torch"})
+
+#: Optional packages an example can need without importing them, for
+#: `format="polars"` or for `to_numpy()` on an Arrow column. The error says
+#: which one, and it is an excuse only where that package is not installed.
+OPTIONAL_RESULT_PACKAGES = frozenset({"numpy", "pandas", "polars"})
 
 #: Files whose Python blocks are executed. Everything a user is likely to
 #: copy from, which includes the two root documents rendered on GitHub and PyPI.
@@ -322,6 +327,17 @@ def _is_allowed_missing_import(snippet: Snippet, missing: str | None) -> bool:
     return direct.search(snippet.code) is not None
 
 
+def _missing_result_package(exc: ImportError) -> str | None:
+    """The package in `OPTIONAL_RESULT_PACKAGES` that *exc* names, if it is not installed."""
+    import importlib.util
+
+    for name in sorted(OPTIONAL_RESULT_PACKAGES):
+        named = re.search(rf"\b{name}\b", str(exc), re.IGNORECASE)
+        if named and importlib.util.find_spec(name) is None:
+            return name
+    return None
+
+
 # One accumulating namespace AND one working directory per document, built
 # lazily. The directory matters as much as the namespace: `quickstart.md`
 # writes `demo.gff3` in its first block and opens it in the second, which only
@@ -417,12 +433,18 @@ def _run_snippet(snippet: Snippet, tmp_path, tmp_path_factory, monkeypatch):
     try:
         with contextlib.redirect_stdout(captured):
             exec(compile(snippet.code, snippet.id, "exec"), namespace)  # noqa: S102
-    except ModuleNotFoundError as exc:
+    except ImportError as exc:
         # Skipped rather than passed, so a developer with the optional package
         # still runs it and ``-rs`` reports the exact unchecked example.
-        if not _is_allowed_missing_import(snippet, exc.name):
+        missing = (
+            exc.name
+            if isinstance(exc, ModuleNotFoundError)
+            and _is_allowed_missing_import(snippet, exc.name)
+            else _missing_result_package(exc)
+        )
+        if missing is None:
             raise
-        pytest.skip(f"{snippet.id} needs the optional package {exc.name!r}")
+        pytest.skip(f"{snippet.id} needs the optional package {missing!r}")
     except Exception as exc:
         raise AssertionError(
             f"documentation snippet at {snippet.id} raised "
@@ -750,6 +772,26 @@ def test_internal_unlisted_and_transitive_import_failures_are_not_skipped(
 ):
     snippet = _synthetic_snippet(code)
     with pytest.raises(ModuleNotFoundError):
+        _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "format='polars' requires the optional polars package (pip install 'gffbase[polars]')",
+        "Cannot return a numpy.ndarray if NumPy is not present",
+    ],
+)
+@pytest.mark.parametrize("installed", [False, True])
+def test_a_result_format_whose_package_is_missing_is_skipped(
+    message, installed, tmp_path, tmp_path_factory, monkeypatch
+):
+    """The floors job installs neither; with the package installed the same error is a failure."""
+    import importlib.util
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object() if installed else None)
+    snippet = _synthetic_snippet(f"raise ImportError({message!r})\n")
+    with pytest.raises(ImportError if installed else pytest.skip.Exception):
         _run_snippet(snippet, tmp_path, tmp_path_factory, monkeypatch)
 
 

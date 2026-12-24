@@ -48,7 +48,7 @@ DATA = Path(__file__).parent / "data"
 
 def write(tmp_path: Path, text: str, name: str = "in.gff3") -> str:
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return str(path)
 
 
