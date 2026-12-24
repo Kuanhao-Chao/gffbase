@@ -251,13 +251,11 @@ jobs:
         # either a permanently red cell or a threshold set to the weakest
         # platform for every platform.
         #
-        # 96, not 99. The 99 was never met: it was set when `*/_pyfallback/*`
-        # was omitted from measurement entirely, and the omit was removed in
-        # 0.2.0 as its own comment promised. A gate nobody has ever passed is
-        # not a standard.
+        # Measured for 0.4.0: 99.2 to 99.3% on Linux and macOS, 98.3% on
+        # Windows. Raise the numbers when the measured ones rise.
         run: |
-          MIN=95
-          [ "$RUNNER_OS" = "Windows" ] && MIN=92
+          MIN=99
+          [ "$RUNNER_OS" = "Windows" ] && MIN=98
           pytest -q --cov=gffbase --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=$MIN
 
       - name: Run pytest — B-tree fallback path
@@ -265,13 +263,14 @@ jobs:
         shell: bash
         env:
           GFFBASE_TEST_DISABLE_RTREE: "1"
-        # B-tree cells skip the R-tree-specific tests, so the R-tree-only
-        # branches are unreachable here; the threshold is a point lower to
-        # keep the gate meaningful for the B-tree-reachable code rather than
-        # vacuous. Windows is lower again, for the pybedtools reason above.
+        # These cells skip the R-tree tests, so the code only those reach is
+        # not covered. Measured for 0.4.0: 99.0 to 99.1% on Linux and macOS,
+        # 98.1% on Windows, which is lower for the pybedtools reason above. The
+        # minimum is a point under the R-tree one, because at 99 two uncovered
+        # lines would fail the lowest cell.
         run: |
-          MIN=94
-          [ "$RUNNER_OS" = "Windows" ] && MIN=91
+          MIN=98
+          [ "$RUNNER_OS" = "Windows" ] && MIN=97
           pytest -q --cov=gffbase --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=$MIN
 
       - name: Upload coverage report
