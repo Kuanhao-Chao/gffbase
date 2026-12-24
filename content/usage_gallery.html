@@ -1,0 +1,1144 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Analysis gallery" href="gallery.html"><link rel="prev" title="Compatibility &amp; strict modes" href="modes.html">
+        <link rel="canonical" href="https://khchao.com/gffbase/content/usage_gallery.html">
+        <link rel="prefetch" href="../_static/logo.svg" as="image">
+
+    <link rel="shortcut icon" href="../_static/favicon.svg"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+        <title>Usage gallery - GFFBase</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">GFFBase</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../_static/logo.svg" alt="Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="modes.html">Compatibility &amp; strict modes</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Using GFFBase</span></p>
+<ul class="current">
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Usage gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="gallery.html">Analysis gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cli.html">Command line</a></li>
+<li class="toctree-l1"><a class="reference internal" href="connections.html">Connections &amp; concurrency</a></li>
+<li class="toctree-l1"><a class="reference internal" href="migration.html">Migrating from <code class="docutils literal notranslate"><span class="pre">gffutils</span></code> to <code class="docutils literal notranslate"><span class="pre">gffbase</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="noisy_files.html">Noisy and non-standard files</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="cookbooks.html">Cookbooks</a><input aria-label="Toggle navigation of Cookbooks" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_gencode_ensembl.html">GENCODE and Ensembl GTF cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_refseq.html">NCBI RefSeq GFF3 cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_mane.html">MANE cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_ml_workflows.html">Machine learning workflows</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="performance.html">Performance</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tuning.html">Memory and performance tuning</a></li>
+<li class="toctree-l1"><a class="reference internal" href="methodology.html">Benchmark methodology</a></li>
+<li class="toctree-l1"><a class="reference internal" href="datasets.html">Datasets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="schema_v2.html">Database schema</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently asked questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="citation.html">Citation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="license.html">License</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contact.html">Contact</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Project</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing and release gates</a></li>
+<li class="toctree-l1"><a class="reference internal" href="roadmap.html">Roadmap</a></li>
+<li class="toctree-l1"><a class="reference internal" href="changelog.html">Changelog</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contributing to GFFBase</a></li>
+<li class="toctree-l1"><a class="reference internal" href="security.html">Security Policy</a></li>
+<li class="toctree-l1"><a class="reference internal" href="advisory_sql_injection.html">Security advisory — SQL injection via <code class="docutils literal notranslate"><span class="pre">order_by</span></code> and <code class="docutils literal notranslate"><span class="pre">set_pragmas</span></code></a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/Kuanhao-Chao/gffbase/blob/main/docs/source/content/usage_gallery.rst?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/Kuanhao-Chao/gffbase/edit/main/docs/source/content/usage_gallery.rst" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="usage-gallery">
+<span id="usage-gallery-usage-gallery-every-public-method-copy-pasteable"></span><h1>Usage gallery<a class="headerlink" href="#usage-gallery" title="Link to this heading">¶</a></h1>
+<p>An example of every public method, by task. They run in order, on a file that ships with
+gffbase: the FlyBase gene <code class="docutils literal notranslate"><span class="pre">FBgn0031208</span></code> with its two transcripts, and two made-up genes.
+Each one shows what it prints. For whole workflows see the <a class="reference internal" href="cookbooks.html"><span class="doc">cookbooks</span></a>,
+and for every argument the <a class="reference internal" href="api.html"><span class="doc">API reference</span></a>.</p>
+<section id="building-and-opening-a-database">
+<span id="usage-gallery-1-database-initialization"></span><h2>1. Building and opening a database<a class="headerlink" href="#building-and-opening-a-database" title="Link to this heading">¶</a></h2>
+<section id="from-a-file">
+<span id="usage-gallery-11-create-a-database-from-a-file-most-common"></span><h3>1.1 From a file<a class="headerlink" href="#from-a-file" title="Link to this heading">¶</a></h3>
+<p>GFF3 or GTF, plain or gzipped. gffbase recognizes both from the file’s content.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">gffbase</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureDB</span><span class="p">,</span> <span class="n">create_db</span>
+
+<span class="n">source</span> <span class="o">=</span> <span class="n">gffbase</span><span class="o">.</span><span class="n">example_filename</span><span class="p">(</span><span class="s2">"FBgn0031208.gff"</span><span class="p">)</span>
+<span class="n">db</span> <span class="o">=</span> <span class="n">create_db</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">"annotation.duckdb"</span><span class="p">,</span> <span class="n">force</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>     <span class="c1"># force: replace an old one</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">fmt</span><span class="p">,</span> <span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>gff3 27
+</pre></div>
+</div>
+</section>
+<section id="in-memory">
+<span id="usage-gallery-12-in-memory-database-no-disk-artifact"></span><h3>1.2 In memory<a class="headerlink" href="#in-memory" title="Link to this heading">¶</a></h3>
+<p>Nothing is written to disk, and the database is gone when you close it.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">)</span> <span class="k">as</span> <span class="n">temporary</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">temporary</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">(</span><span class="s2">"exon"</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>6
+</pre></div>
+</div>
+</section>
+<section id="open-a-database-again">
+<span id="usage-gallery-13-re-open-an-existing-database"></span><h3>1.3 Open a database again<a class="headerlink" href="#open-a-database-again" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"annotation.duckdb"</span><span class="p">,</span> <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">reader</span><span class="o">.</span><span class="n">seqids</span><span class="p">()),</span> <span class="n">reader</span><span class="o">.</span><span class="n">read_only</span><span class="p">,</span> <span class="n">reader</span><span class="o">.</span><span class="n">closed</span><span class="p">)</span>
+
+<span class="n">db</span> <span class="o">=</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"annotation.duckdb"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['chr2L'] True False
+</pre></div>
+</div>
+<p>Any number of read-only handles can share a file. See <a class="reference internal" href="connections.html"><span class="doc">Connections &amp; concurrency</span></a>.</p>
+</section>
+<section id="from-a-string">
+<span id="usage-gallery-14-ingest-from-a-string-instead-of-a-file"></span><h3>1.4 From a string<a class="headerlink" href="#from-a-string" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">text</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">gene</span><span class="se">\t</span><span class="s2">1</span><span class="se">\t</span><span class="s2">1000</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">ID=g1</span><span class="se">\n</span><span class="s2">"</span>
+    <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">exon</span><span class="se">\t</span><span class="s2">100</span><span class="se">\t</span><span class="s2">200</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">ID=e1;Parent=g1</span><span class="se">\n</span><span class="s2">"</span>
+<span class="p">)</span>
+<span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">,</span> <span class="n">from_string</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">small</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">([</span><span class="n">child</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">child</span> <span class="ow">in</span> <span class="n">small</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"g1"</span><span class="p">)])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['e1']
+</pre></div>
+</div>
+</section>
+<section id="change-features-on-the-way-in-and-tune-ingest">
+<span id="usage-gallery-15-tune-ingest-with-max-depth-and-parallel-threads"></span><h3>1.5 Change features on the way in, and tune ingest<a class="headerlink" href="#change-features-on-the-way-in-and-tune-ingest" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">transform</span></code> is called with each feature. Return it, changed or not, or <code class="docutils literal notranslate"><span class="pre">False</span></code> to leave
+it out. <code class="docutils literal notranslate"><span class="pre">pragmas</span></code> are DuckDB settings for the ingest; <a class="reference internal" href="tuning.html"><span class="doc">Memory and performance tuning</span></a> explains which ones
+matter.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">keep_real_genes</span><span class="p">(</span><span class="n">feature</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">feature</span><span class="o">.</span><span class="n">id</span> <span class="ow">and</span> <span class="n">feature</span><span class="o">.</span><span class="n">id</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"Fk_"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="n">feature</span><span class="o">.</span><span class="n">source</span> <span class="o">=</span> <span class="n">feature</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">feature</span>
+
+<span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">,</span> <span class="n">transform</span><span class="o">=</span><span class="n">keep_real_genes</span><span class="p">,</span> <span class="n">pragmas</span><span class="o">=</span><span class="p">{</span><span class="s2">"threads"</span><span class="p">:</span> <span class="mi">2</span><span class="p">})</span> <span class="k">as</span> <span class="n">real</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">real</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">(</span><span class="s2">"gene"</span><span class="p">),</span> <span class="n">real</span><span class="p">[</span><span class="s2">"FBgn0031208"</span><span class="p">]</span><span class="o">.</span><span class="n">source</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>3 flybase
+</pre></div>
+</div>
+<p>gffbase stores the links between a feature and its descendants down to 8 levels and works
+out deeper ones when you ask. <code class="docutils literal notranslate"><span class="pre">ingest.from_file</span></code> can store more, and returns the DuckDB
+connection with a summary:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">ingest</span>
+
+<span class="n">con</span><span class="p">,</span> <span class="n">stats</span> <span class="o">=</span> <span class="n">ingest</span><span class="o">.</span><span class="n">from_file</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">dbfn</span><span class="o">=</span><span class="s2">":memory:"</span><span class="p">,</span> <span class="n">max_depth</span><span class="o">=</span><span class="mi">16</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">stats</span><span class="o">.</span><span class="n">n_features_raw</span><span class="p">,</span> <span class="s2">"features,"</span><span class="p">,</span> <span class="n">stats</span><span class="o">.</span><span class="n">n_closure_rows</span><span class="p">,</span> <span class="s2">"links"</span><span class="p">)</span>
+<span class="n">con</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>27 features, 41 links
+</pre></div>
+</div>
+</section>
+<section id="compat-and-strict">
+<span id="usage-gallery-16-compat-vs-strict"></span><h3>1.6 <code class="docutils literal notranslate"><span class="pre">compat</span></code> and <code class="docutils literal notranslate"><span class="pre">strict</span></code><a class="headerlink" href="#compat-and-strict" title="Link to this heading">¶</a></h3>
+<p>The default mode reads what gffutils reads, violations of the specification included.
+<code class="docutils literal notranslate"><span class="pre">mode=&quot;strict&quot;</span></code> rejects them:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">GFFFormatError</span>
+
+<span class="n">bad</span> <span class="o">=</span> <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">CDS</span><span class="se">\t</span><span class="s2">1</span><span class="se">\t</span><span class="s2">90</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">7</span><span class="se">\t</span><span class="s2">ID=c1</span><span class="se">\n</span><span class="s2">"</span>       <span class="c1"># a phase must be 0, 1 or 2</span>
+
+<span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">bad</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">,</span> <span class="n">from_string</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">lenient</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">lenient</span><span class="p">[</span><span class="s2">"c1"</span><span class="p">]</span><span class="o">.</span><span class="n">frame</span><span class="p">)</span>
+
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">create_db</span><span class="p">(</span><span class="n">bad</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">,</span> <span class="n">from_string</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"strict"</span><span class="p">)</span>
+<span class="k">except</span> <span class="n">GFFFormatError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="o">.</span><span class="n">line_no</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">kind</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>7
+1 InvalidPhase
+</pre></div>
+</div>
+<p><a class="reference internal" href="modes.html"><span class="doc">Compatibility &amp; strict modes</span></a> has the details, and <a class="reference internal" href="#usage-gallery-67-discontinuous-multipart-features"><span class="std std-ref">section 6.7</span></a> shows what strict mode does with
+lines that share an ID.</p>
+</section>
+</section>
+<section id="features-and-their-relations">
+<span id="usage-gallery-2-standard-relational-queries"></span><h2>2. Features and their relations<a class="headerlink" href="#features-and-their-relations" title="Link to this heading">¶</a></h2>
+<section id="children-down-the-hierarchy">
+<span id="usage-gallery-21-children-walk-down-the-hierarchy"></span><h3>2.1 <code class="docutils literal notranslate"><span class="pre">children()</span></code>: down the hierarchy<a class="headerlink" href="#children-down-the-hierarchy" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([</span><span class="n">t</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"FBgn0031208"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"mRNA"</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"FBgn0031208"</span><span class="p">))),</span> <span class="s2">"descendants at any level"</span><span class="p">)</span>
+
+<span class="n">exons</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"FBtr0300689"</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"start"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">([(</span><span class="n">exon</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">exon</span><span class="o">.</span><span class="n">end</span><span class="p">)</span> <span class="k">for</span> <span class="n">exon</span> <span class="ow">in</span> <span class="n">exons</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['FBtr0300689', 'FBtr0300690']
+16 descendants at any level
+[(7529, 8116), (8193, 9484)]
+</pre></div>
+</div>
+</section>
+<section id="parents-up-the-hierarchy">
+<span id="usage-gallery-22-parents-walk-up-the-hierarchy"></span><h3>2.2 <code class="docutils literal notranslate"><span class="pre">parents()</span></code>: up the hierarchy<a class="headerlink" href="#parents-up-the-hierarchy" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([(</span><span class="n">f</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">featuretype</span><span class="p">)</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">parents</span><span class="p">(</span><span class="s2">"FBgn0031208:3"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"featuretype"</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">next</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">parents</span><span class="p">(</span><span class="s2">"FBgn0031208:3"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span><span class="o">.</span><span class="n">id</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[('FBgn0031208', 'gene'), ('FBtr0300689', 'mRNA')]
+FBtr0300689
+</pre></div>
+</div>
+</section>
+<section id="features-of-type-and-all-features">
+<span id="usage-gallery-23-features-of-type-every-feature-of-a-kind"></span><h3>2.3 <code class="docutils literal notranslate"><span class="pre">features_of_type()</span></code> and <code class="docutils literal notranslate"><span class="pre">all_features()</span></code><a class="headerlink" href="#features-of-type-and-all-features" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([(</span><span class="n">gene</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">start</span><span class="p">)</span> <span class="k">for</span> <span class="n">gene</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"gene"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"start"</span><span class="p">)])</span>
+
+<span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">([</span><span class="s2">"mRNA"</span><span class="p">,</span> <span class="s2">"protein"</span><span class="p">],</span> <span class="n">limit</span><span class="o">=</span><span class="s2">"chr2L:1-9999"</span><span class="p">)])</span>
+
+<span class="n">last</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">all_features</span><span class="p">(</span><span class="n">order_by</span><span class="o">=</span><span class="s2">"end"</span><span class="p">,</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">last</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">last</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[('FBgn0031208', 7529), ('Fk_gene_1', 10000), ('Fk_gene_2', 11500)]
+['FBtr0300689', 'FBtr0300690', 'FBpp0289914', 'FBpp0289913']
+Fk_gene_2 12500
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">limit</span></code> keeps the features that overlap a region, and <code class="docutils literal notranslate"><span class="pre">strand</span></code> those on one strand.
+<code class="docutils literal notranslate"><span class="pre">db.method()</span></code> is another name for <code class="docutils literal notranslate"><span class="pre">all_features()</span></code>, as in gffutils.</p>
+</section>
+<section id="one-feature-by-id-and-counts">
+<span id="usage-gallery-24-random-access-by-id"></span><h3>2.4 One feature by ID, and counts<a class="headerlink" href="#one-feature-by-id-and-counts" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureNotFoundError</span>
+
+<span class="n">gene</span> <span class="o">=</span> <span class="n">db</span><span class="p">[</span><span class="s2">"FBgn0031208"</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"FBgn0031208"</span> <span class="ow">in</span> <span class="n">db</span><span class="p">,</span> <span class="s2">"missing"</span> <span class="ow">in</span> <span class="n">db</span><span class="p">)</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">db</span><span class="p">[</span><span class="s2">"missing"</span><span class="p">]</span>
+<span class="k">except</span> <span class="n">FeatureNotFoundError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"not found:"</span><span class="p">,</span> <span class="n">error</span><span class="o">.</span><span class="n">feature_id</span><span class="p">)</span>
+
+<span class="nb">print</span><span class="p">({</span><span class="n">kind</span><span class="p">:</span> <span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">(</span><span class="n">kind</span><span class="p">)</span> <span class="k">for</span> <span class="n">kind</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">featuretypes</span><span class="p">()})</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>True False
+not found: missing
+{'CDS': 5, 'exon': 6, 'five_prime_UTR': 1, 'gene': 3, 'intron': 3, 'mRNA': 4, 'pcr_product': 1, 'protein': 2, 'three_prime_UTR': 2}
+</pre></div>
+</div>
+</section>
+<section id="attribute-search-text-in-any-attribute">
+<span id="usage-gallery-25-attribute-search"></span><h3>2.5 <code class="docutils literal notranslate"><span class="pre">attribute_search()</span></code>: text in any attribute<a class="headerlink" href="#attribute-search-text-in-any-attribute" title="Link to this heading">¶</a></h3>
+<p>The search ignores case. <code class="docutils literal notranslate"><span class="pre">%</span></code> and <code class="docutils literal notranslate"><span class="pre">_</span></code> are wildcards, as in SQL’s <code class="docutils literal notranslate"><span class="pre">LIKE</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">attribute_search</span><span class="p">(</span><span class="s2">"strongly supported"</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"mRNA"</span><span class="p">)])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['FBtr0300689']
+</pre></div>
+</div>
+</section>
+</section>
+<section id="regions">
+<span id="usage-gallery-3-spatial-queries"></span><h2>3. Regions<a class="headerlink" href="#regions" title="Link to this heading">¶</a></h2>
+<section id="region-what-overlaps-an-interval">
+<span id="usage-gallery-31-region-overlap-query"></span><h3>3.1 <code class="docutils literal notranslate"><span class="pre">region()</span></code>: what overlaps an interval<a class="headerlink" href="#region-what-overlaps-an-interval" title="Link to this heading">¶</a></h3>
+<p>Coordinates count from 1 and include both ends, as in GFF.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">featuretype</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">region</span><span class="p">(</span><span class="s2">"chr2L:7529-7600"</span><span class="p">)])</span>
+
+<span class="n">exons</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">region</span><span class="p">(</span><span class="n">seqid</span><span class="o">=</span><span class="s2">"chr2L"</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">8000</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="mi">8300</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="n">strand</span><span class="o">=</span><span class="s2">"+"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">([(</span><span class="n">exon</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">exon</span><span class="o">.</span><span class="n">end</span><span class="p">)</span> <span class="k">for</span> <span class="n">exon</span> <span class="ow">in</span> <span class="n">exons</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['gene', 'mRNA', 'mRNA', 'exon', 'five_prime_UTR']
+[(7529, 8116), (8193, 9484), (8193, 8589)]
+</pre></div>
+</div>
+</section>
+<section id="what-lies-inside-an-interval">
+<span id="usage-gallery-32-completely-withintrue-strict-containment"></span><h3>3.2 What lies inside an interval<a class="headerlink" href="#what-lies-inside-an-interval" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">inside</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">region</span><span class="p">(</span><span class="s2">"chr2L:8000-8700"</span><span class="p">,</span> <span class="n">completely_within</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">([(</span><span class="n">f</span><span class="o">.</span><span class="n">featuretype</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">f</span><span class="o">.</span><span class="n">end</span><span class="p">)</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">inside</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[('intron', 8117, 8192), ('intron', 8117, 8192), ('CDS', 8193, 8589), ('CDS', 8193, 8610), ('exon', 8193, 8589), ('pcr_product', 8272, 8589), ('intron', 8590, 8667)]
+</pre></div>
+</div>
+</section>
+<section id="what-overlaps-a-feature">
+<span id="usage-gallery-33-region-from-a-feature-object-re-use-coords"></span><h3>3.3 What overlaps a feature<a class="headerlink" href="#what-overlaps-a-feature" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">intron</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"intron"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"start"</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">region</span><span class="p">(</span><span class="n">intron</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"mRNA"</span><span class="p">)])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['FBtr0300689', 'FBtr0300690']
+</pre></div>
+</div>
+</section>
+</section>
+<section id="the-feature-object">
+<span id="usage-gallery-4-feature-object-fields-attributes-mutation-export"></span><h2>4. The <code class="docutils literal notranslate"><span class="pre">Feature</span></code> object<a class="headerlink" href="#the-feature-object" title="Link to this heading">¶</a></h2>
+<section id="columns">
+<span id="usage-gallery-41-standard-fields"></span><h3>4.1 Columns<a class="headerlink" href="#columns" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">seqid</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">source</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">featuretype</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">score</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">strand</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">frame</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">gene</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">chrom</span><span class="p">,</span> <span class="n">gene</span><span class="o">.</span><span class="n">stop</span><span class="p">)</span>                       <span class="c1"># other names for seqid and end</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>chr2L FlyBase gene 7529 9484
+. + . 1956
+chr2L 9484
+</pre></div>
+</div>
+</section>
+<section id="attributes">
+<span id="usage-gallery-42-dynamic-attributes-col-9"></span><h3>4.2 Attributes<a class="headerlink" href="#attributes" title="Link to this heading">¶</a></h3>
+<p>Every value is a list, because GFF3 allows several values for one key.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">attributes</span><span class="p">[</span><span class="s2">"Name"</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">attributes</span><span class="p">[</span><span class="s2">"Dbxref"</span><span class="p">][:</span><span class="mi">2</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">attributes</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"Note"</span><span class="p">,</span> <span class="p">[]))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['CG11023']
+['FlyBase:FBan0011023', 'FlyBase_Annotation_IDs:CG11023']
+[]
+</pre></div>
+</div>
+</section>
+<section id="change-a-feature-and-save-it">
+<span id="usage-gallery-43-mutate-write-back"></span><h3>4.3 Change a feature and save it<a class="headerlink" href="#change-a-feature-and-save-it" title="Link to this heading">¶</a></h3>
+<p>A change stays in memory until you write it with <code class="docutils literal notranslate"><span class="pre">update()</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">gene</span><span class="o">.</span><span class="n">attributes</span><span class="p">[</span><span class="s2">"reviewed"</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"yes"</span><span class="p">]</span>
+<span class="n">db</span><span class="o">.</span><span class="n">update</span><span class="p">([</span><span class="n">gene</span><span class="p">],</span> <span class="n">merge_strategy</span><span class="o">=</span><span class="s2">"replace"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="p">[</span><span class="s2">"FBgn0031208"</span><span class="p">]</span><span class="o">.</span><span class="n">attributes</span><span class="p">[</span><span class="s2">"reviewed"</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['yes']
+</pre></div>
+</div>
+</section>
+<section id="write-a-feature-as-a-line">
+<span id="usage-gallery-44-export-to-a-gffgtf-line"></span><h3>4.4 Write a feature as a line<a class="headerlink" href="#write-a-feature-as-a-line" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">exon</span> <span class="o">=</span> <span class="n">db</span><span class="p">[</span><span class="s2">"FBgn0031208:3"</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">exon</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>chr2L   FlyBase exon    8193    9484    .       +       .       ID=FBgn0031208:3;Name=CG11023:3;Parent=FBtr0300689
+</pre></div>
+</div>
+</section>
+<section id="get-its-sequence">
+<span id="usage-gallery-45-sequence-extraction-fasta"></span><h3>4.5 Get its sequence<a class="headerlink" href="#get-its-sequence" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">sequence()</span></code> takes the path of a FASTA file (with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">&quot;gffbase[fasta]&quot;</span></code>) or
+anything that works as <code class="docutils literal notranslate"><span class="pre">fasta[seqid][start:end]</span></code>. It returns the reverse complement for a
+feature on the minus strand; pass <code class="docutils literal notranslate"><span class="pre">use_strand=False</span></code> to leave it as it is.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">genome</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"chr2L"</span><span class="p">:</span> <span class="s2">"ACGTTGCA"</span> <span class="o">*</span> <span class="mi">2000</span><span class="p">}</span>               <span class="c1"># made up</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">exon</span><span class="o">.</span><span class="n">sequence</span><span class="p">(</span><span class="n">genome</span><span class="p">)[:</span><span class="mi">12</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">exon</span><span class="o">.</span><span class="n">sequence</span><span class="p">(</span><span class="n">genome</span><span class="p">)))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>ACGTTGCAACGT 1292
+</pre></div>
+</div>
+</section>
+<section id="turn-it-into-json">
+<span id="usage-gallery-46-dict-shape-representation-for-downstream-tools"></span><h3>4.6 Turn it into JSON<a class="headerlink" href="#turn-it-into-json" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">({</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">exon</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">:</span> <span class="n">exon</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="s2">"attributes"</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">exon</span><span class="o">.</span><span class="n">attributes</span><span class="p">)}))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>{"id": "FBgn0031208:3", "start": 8193, "attributes": {"ID": ["FBgn0031208:3"], "Name": ["CG11023:3"], "Parent": ["FBtr0300689"]}}
+</pre></div>
+</div>
+</section>
+</section>
+<section id="tables-many-features-in-one-query">
+<span id="usage-gallery-5-vectorized-ml-api-the-ones-that-make-gffbase-fast"></span><h2>5. Tables: many features in one query<a class="headerlink" href="#tables-many-features-in-one-query" title="Link to this heading">¶</a></h2>
+<p>These methods run one query however many IDs or regions you pass, and return a
+<code class="docutils literal notranslate"><span class="pre">pyarrow.Table</span></code>. <code class="docutils literal notranslate"><span class="pre">format=&quot;df&quot;</span></code> returns a pandas dataframe and <code class="docutils literal notranslate"><span class="pre">format=&quot;polars&quot;</span></code> a
+polars one.</p>
+<section id="children-batched">
+<span id="usage-gallery-51-children-batched-pyarrow"></span><h3>5.1 <code class="docutils literal notranslate"><span class="pre">children_batched()</span></code><a class="headerlink" href="#children-batched" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">transcripts</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"FBtr0300689"</span><span class="p">,</span> <span class="s2">"FBtr0300690"</span><span class="p">]</span>
+<span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children_batched</span><span class="p">(</span><span class="n">transcripts</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">column_names</span><span class="p">)</span>
+
+<span class="n">table</span> <span class="o">=</span> <span class="n">table</span><span class="o">.</span><span class="n">sort_by</span><span class="p">([(</span><span class="s2">"anchor"</span><span class="p">,</span> <span class="s2">"ascending"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"ascending"</span><span class="p">)])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">select</span><span class="p">([</span><span class="s2">"anchor"</span><span class="p">,</span> <span class="s2">"descendant_id"</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">])</span><span class="o">.</span><span class="n">to_pylist</span><span class="p">()[:</span><span class="mi">2</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['anchor', 'descendant_id', 'seqid', 'source', 'featuretype', 'start', 'end', 'score', 'strand', 'frame', 'file_order', 'depth']
+[{'anchor': 'FBtr0300689', 'descendant_id': 'exon_1', 'start': 7529}, {'anchor': 'FBtr0300689', 'descendant_id': 'FBgn0031208:3', 'start': 8193}]
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">anchor</span></code> is the ID you asked about, and <code class="docutils literal notranslate"><span class="pre">descendant_id</span></code> the ID of the feature found. The
+rows come in no particular order, so sort them if the order matters.</p>
+</section>
+<section id="as-a-pandas-dataframe">
+<span id="usage-gallery-52-children-batched-pandas"></span><h3>5.2 As a pandas dataframe<a class="headerlink" href="#as-a-pandas-dataframe" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">frame</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children_batched</span><span class="p">(</span><span class="n">transcripts</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"df"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">frame</span><span class="o">.</span><span class="n">groupby</span><span class="p">(</span><span class="s2">"anchor"</span><span class="p">)</span><span class="o">.</span><span class="n">size</span><span class="p">()</span><span class="o">.</span><span class="n">to_dict</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>{'FBtr0300689': 2, 'FBtr0300690': 3}
+</pre></div>
+</div>
+</section>
+<section id="as-a-polars-dataframe">
+<span id="usage-gallery-53-children-batched-polars"></span><h3>5.3 As a polars dataframe<a class="headerlink" href="#as-a-polars-dataframe" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">frame</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children_batched</span><span class="p">(</span><span class="n">transcripts</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"polars"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">frame</span><span class="o">.</span><span class="n">group_by</span><span class="p">(</span><span class="s2">"anchor"</span><span class="p">)</span><span class="o">.</span><span class="n">len</span><span class="p">()</span><span class="o">.</span><span class="n">rows</span><span class="p">()))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[('FBtr0300689', 2), ('FBtr0300690', 3)]
+</pre></div>
+</div>
+</section>
+<section id="parents-batched">
+<span id="usage-gallery-54-parents-batched-symmetric-upward-walk"></span><h3>5.4 <code class="docutils literal notranslate"><span class="pre">parents_batched()</span></code><a class="headerlink" href="#parents-batched" title="Link to this heading">¶</a></h3>
+<p>The columns are the same. Here <code class="docutils literal notranslate"><span class="pre">descendant_id</span></code> holds the ancestor.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">parents_batched</span><span class="p">([</span><span class="s2">"FBgn0031208:3"</span><span class="p">,</span> <span class="s2">"FBgn0031208:4"</span><span class="p">],</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"mRNA"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">select</span><span class="p">([</span><span class="s2">"anchor"</span><span class="p">,</span> <span class="s2">"descendant_id"</span><span class="p">])</span><span class="o">.</span><span class="n">to_pylist</span><span class="p">(),</span> <span class="n">key</span><span class="o">=</span><span class="nb">str</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[{'anchor': 'FBgn0031208:3', 'descendant_id': 'FBtr0300689'}, {'anchor': 'FBgn0031208:4', 'descendant_id': 'FBtr0300690'}]
+</pre></div>
+</div>
+</section>
+<section id="region-batched">
+<span id="usage-gallery-55-region-batched-bulk-spatial-overlap"></span><h3>5.5 <code class="docutils literal notranslate"><span class="pre">region_batched()</span></code><a class="headerlink" href="#region-batched" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">query_idx</span></code> is the position of the region in your list.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">regions</span> <span class="o">=</span> <span class="p">[(</span><span class="s2">"chr2L"</span><span class="p">,</span> <span class="mi">7600</span><span class="p">,</span> <span class="mi">7700</span><span class="p">),</span> <span class="p">(</span><span class="s2">"chr2L"</span><span class="p">,</span> <span class="mi">8500</span><span class="p">,</span> <span class="mi">8700</span><span class="p">),</span> <span class="p">(</span><span class="s2">"chr2L"</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">10</span><span class="p">)]</span>
+<span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">region_batched</span><span class="p">(</span><span class="n">regions</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"CDS"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">column</span><span class="p">(</span><span class="s2">"query_idx"</span><span class="p">)</span><span class="o">.</span><span class="n">to_pylist</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[0, 1, 1, 1]
+</pre></div>
+</div>
+</section>
+<section id="only-what-lies-inside-each-region">
+<span id="usage-gallery-56-region-batched-completely-within-flag"></span><h3>5.6 Only what lies inside each region<a class="headerlink" href="#only-what-lies-inside-each-region" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">region_batched</span><span class="p">(</span><span class="n">regions</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"intron"</span><span class="p">,</span> <span class="n">completely_within</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">num_rows</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>1
+</pre></div>
+</div>
+</section>
+<section id="to-table-a-whole-feature-type">
+<span id="usage-gallery-57-to-table"></span><h3>5.7 <code class="docutils literal notranslate"><span class="pre">to_table()</span></code>: a whole feature type<a class="headerlink" href="#to-table-a-whole-feature-type" title="Link to this heading">¶</a></h3>
+<p>It takes the filters of <code class="docutils literal notranslate"><span class="pre">all_features()</span></code>. Without a feature type you get everything.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">to_table</span><span class="p">(</span><span class="s2">"mRNA"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"id"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">table</span><span class="o">.</span><span class="n">select</span><span class="p">([</span><span class="s2">"id"</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">,</span> <span class="s2">"end"</span><span class="p">])</span><span class="o">.</span><span class="n">to_pylist</span><span class="p">()[:</span><span class="mi">2</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[{'id': 'FBtr0300689', 'start': 7529, 'end': 9484}, {'id': 'FBtr0300690', 'start': 7529, 'end': 9484}]
+</pre></div>
+</div>
+</section>
+</section>
+<section id="deriving-features">
+<span id="usage-gallery-6-synthesis-convenience-methods"></span><h2>6. Deriving features<a class="headerlink" href="#deriving-features" title="Link to this heading">¶</a></h2>
+<section id="interfeatures-the-gaps-between-features">
+<span id="usage-gallery-61-interfeatures-derive-intergenic-regions"></span><h3>6.1 <code class="docutils literal notranslate"><span class="pre">interfeatures()</span></code>: the gaps between features<a class="headerlink" href="#interfeatures-the-gaps-between-features" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">genes</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"gene"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="p">[</span><span class="s2">"seqid"</span><span class="p">,</span> <span class="s2">"start"</span><span class="p">])</span>
+<span class="k">for</span> <span class="n">gap</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">interfeatures</span><span class="p">(</span><span class="n">genes</span><span class="p">,</span> <span class="n">new_featuretype</span><span class="o">=</span><span class="s2">"intergenic"</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">gap</span><span class="o">.</span><span class="n">seqid</span><span class="p">,</span> <span class="n">gap</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">gap</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>chr2L 9485 9999
+chr2L 11001 11499
+</pre></div>
+</div>
+</section>
+<section id="merge-and-merge-all-join-overlapping-features">
+<span id="usage-gallery-62-merge-merge-all-collapse-overlapping-features"></span><h3>6.2 <code class="docutils literal notranslate"><span class="pre">merge()</span></code> and <code class="docutils literal notranslate"><span class="pre">merge_all()</span></code>: join overlapping features<a class="headerlink" href="#merge-and-merge-all-join-overlapping-features" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">exons</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"FBgn0031208"</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="n">order_by</span><span class="o">=</span><span class="s2">"start"</span><span class="p">)</span>
+<span class="k">for</span> <span class="n">merged</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">exons</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">merged</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">merged</span><span class="o">.</span><span class="n">end</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">merged</span><span class="o">.</span><span class="n">children</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>7529 8116 0
+8193 9484 3
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">merge_criteria</span></code> sets which features may join, from the functions in
+<code class="docutils literal notranslate"><span class="pre">gffbase.merge_criteria</span></code>. <code class="docutils literal notranslate"><span class="pre">merge_all()</span></code> merges the whole database, writes the merged
+features to it and returns them. By default the originals stay; <code class="docutils literal notranslate"><span class="pre">exclude_components=True</span></code>
+deletes them.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">)</span> <span class="k">as</span> <span class="n">copy</span><span class="p">:</span>
+    <span class="n">merged</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">merge_all</span><span class="p">(</span><span class="n">featuretypes_groups</span><span class="o">=</span><span class="p">(</span><span class="s2">"exon"</span><span class="p">,),</span> <span class="n">exclude_components</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">merged</span><span class="p">),</span> <span class="n">copy</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">(</span><span class="s2">"exon"</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>1 4
+</pre></div>
+</div>
+</section>
+<section id="create-introns-and-create-splice-sites">
+<span id="usage-gallery-63-create-introns-create-splice-sites"></span><h3>6.3 <code class="docutils literal notranslate"><span class="pre">create_introns()</span></code> and <code class="docutils literal notranslate"><span class="pre">create_splice_sites()</span></code><a class="headerlink" href="#create-introns-and-create-splice-sites" title="Link to this heading">¶</a></h3>
+<p>Introns are worked out for each transcript. Splice sites are the two bases at each end of an
+intron. Neither is saved; pass the result to <code class="docutils literal notranslate"><span class="pre">db.update()</span></code> to keep it.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">([(</span><span class="n">i</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">i</span><span class="o">.</span><span class="n">end</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">create_introns</span><span class="p">()])</span>
+<span class="k">for</span> <span class="n">site</span> <span class="ow">in</span> <span class="nb">list</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">create_splice_sites</span><span class="p">())[:</span><span class="mi">2</span><span class="p">]:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">site</span><span class="o">.</span><span class="n">featuretype</span><span class="p">,</span> <span class="n">site</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">site</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">derived_source</span><span class="p">)</span>                           <span class="c1"># the source column of derived features</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[(8117, 8192), (8117, 8192), (8590, 8667)]
+five_prime_cis_splice_site 8117 8118
+five_prime_cis_splice_site 8117 8118
+gffutils_derived
+</pre></div>
+</div>
+</section>
+<section id="bed12-a-line-for-a-genome-browser">
+<span id="usage-gallery-64-bed12-ucsc-track-export"></span><h3>6.4 <code class="docutils literal notranslate"><span class="pre">bed12()</span></code>: a line for a genome browser<a class="headerlink" href="#bed12-a-line-for-a-genome-browser" title="Link to this heading">¶</a></h3>
+<p>The CDS is drawn thick. <code class="docutils literal notranslate"><span class="pre">thin_featuretype</span></code> names the UTRs instead, for files that have no
+CDS rows.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">bed12</span><span class="p">(</span><span class="s2">"FBtr0300689"</span><span class="p">,</span> <span class="n">name_field</span><span class="o">=</span><span class="s2">"Name"</span><span class="p">)</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"</span><span class="se">\t</span><span class="s2">"</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['chr2L', '7528', '9484', 'CG11023-RB', '0', '+', '7679', '8610', '0,0,0', '2', '588,1292', '0,664']
+</pre></div>
+</div>
+</section>
+<section id="children-bp-the-summed-length-of-children">
+<span id="usage-gallery-65-children-bp-total-length-of-nested-children"></span><h3>6.5 <code class="docutils literal notranslate"><span class="pre">children_bp()</span></code>: the summed length of children<a class="headerlink" href="#children-bp-the-summed-length-of-children" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">merge=True</span></code> counts bases that several children share once.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">children_bp</span><span class="p">(</span><span class="s2">"FBgn0031208"</span><span class="p">,</span> <span class="n">child_featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">children_bp</span><span class="p">(</span><span class="s2">"FBgn0031208"</span><span class="p">,</span> <span class="n">child_featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="n">merge</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>3094
+1880
+</pre></div>
+</div>
+</section>
+<section id="iter-by-parent-childs-each-feature-with-its-children">
+<span id="usage-gallery-66-iter-by-parent-childs-yield-each-parent-its-children"></span><h3>6.6 <code class="docutils literal notranslate"><span class="pre">iter_by_parent_childs()</span></code>: each feature with its children<a class="headerlink" href="#iter-by-parent-childs-each-feature-with-its-children" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">for</span> <span class="n">gene</span><span class="p">,</span> <span class="o">*</span><span class="n">children</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">iter_by_parent_childs</span><span class="p">(</span><span class="n">featuretype</span><span class="o">=</span><span class="s2">"gene"</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">gene</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">children</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Fk_gene_1 3
+Fk_gene_2 2
+FBgn0031208 16
+</pre></div>
+</div>
+</section>
+<section id="features-written-on-several-lines">
+<span id="usage-gallery-67-discontinuous-multipart-features"></span><h3>6.7 Features written on several lines<a class="headerlink" href="#features-written-on-several-lines" title="Link to this heading">¶</a></h3>
+<p>With <code class="docutils literal notranslate"><span class="pre">mode=&quot;strict&quot;</span></code>, lines that share an <code class="docutils literal notranslate"><span class="pre">ID</span></code> become one feature with a segment for each
+line. RefSeq and MANE write a CDS that way.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">cds</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">mRNA</span><span class="se">\t</span><span class="s2">100</span><span class="se">\t</span><span class="s2">580</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">ID=t1</span><span class="se">\n</span><span class="s2">"</span>
+    <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">CDS</span><span class="se">\t</span><span class="s2">100</span><span class="se">\t</span><span class="s2">200</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">0</span><span class="se">\t</span><span class="s2">ID=cds1;Parent=t1</span><span class="se">\n</span><span class="s2">"</span>
+    <span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">CDS</span><span class="se">\t</span><span class="s2">500</span><span class="se">\t</span><span class="s2">580</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">1</span><span class="se">\t</span><span class="s2">ID=cds1;Parent=t1</span><span class="se">\n</span><span class="s2">"</span>
+<span class="p">)</span>
+<span class="n">strict</span> <span class="o">=</span> <span class="n">create_db</span><span class="p">(</span><span class="n">cds</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">,</span> <span class="n">from_string</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"strict"</span><span class="p">)</span>
+<span class="n">feature</span> <span class="o">=</span> <span class="n">strict</span><span class="p">[</span><span class="s2">"cds1"</span><span class="p">]</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">feature</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">feature</span><span class="o">.</span><span class="n">end</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">feature</span><span class="p">),</span> <span class="n">feature</span><span class="o">.</span><span class="n">covered_length</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">([(</span><span class="n">s</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">s</span><span class="o">.</span><span class="n">end</span><span class="p">,</span> <span class="n">s</span><span class="o">.</span><span class="n">frame</span><span class="p">)</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">feature</span><span class="o">.</span><span class="n">segments</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">feature</span><span class="o">.</span><span class="n">to_lines</span><span class="p">()),</span> <span class="s2">"lines"</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>100 580 481 182
+[(100, 200, '0'), (500, 580, '1')]
+2 lines
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">len()</span></code> covers the whole span and <code class="docutils literal notranslate"><span class="pre">covered_length</span></code> leaves the gaps out. A feature from one
+line has one segment, so code that loops over <code class="docutils literal notranslate"><span class="pre">segments</span></code> works for both. The batched
+methods return a row per segment with <code class="docutils literal notranslate"><span class="pre">explode_segments=True</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">strict</span><span class="o">.</span><span class="n">children_batched</span><span class="p">([</span><span class="s2">"t1"</span><span class="p">],</span> <span class="n">explode_segments</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">num_rows</span><span class="p">)</span>
+<span class="n">strict</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>2
+</pre></div>
+</div>
+</section>
+<section id="validate-check-a-database">
+<span id="usage-gallery-68-validating-a-database"></span><h3>6.8 <code class="docutils literal notranslate"><span class="pre">validate()</span></code>: check a database<a class="headerlink" href="#validate-check-a-database" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">report</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">validate</span><span class="p">(</span><span class="n">level</span><span class="o">=</span><span class="s2">"full"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">report</span><span class="o">.</span><span class="n">ok</span><span class="p">,</span> <span class="n">report</span><span class="o">.</span><span class="n">errors</span><span class="p">,</span> <span class="n">report</span><span class="o">.</span><span class="n">warnings</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>True [] []
+</pre></div>
+</div>
+<p>An error is a broken invariant. A warning is something legal but suspect in the data.
+<code class="docutils literal notranslate"><span class="pre">gffbase</span> <span class="pre">validate</span></code> does the same in a shell.</p>
+</section>
+<section id="upgrading-a-database-from-gffbase-0-1">
+<span id="usage-gallery-69-upgrading-a-v1-database"></span><h3>6.9 Upgrading a database from gffbase 0.1<a class="headerlink" href="#upgrading-a-database-from-gffbase-0-1" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">FeatureDB</span></code> upgrades it when you open it for writing, which doesn’t change any result.
+<code class="docutils literal notranslate"><span class="pre">coalesce_multipart</span></code> then joins the rows that 0.1 split, which does:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">coalesce_multipart</span><span class="p">,</span> <span class="n">migrate_v1_to_v2</span>
+
+<span class="n">migrate_v1_to_v2</span><span class="p">(</span><span class="s2">"old.duckdb"</span><span class="p">)</span>
+<span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"old.duckdb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">old</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">coalesce_multipart</span><span class="p">(</span><span class="n">old</span><span class="p">),</span> <span class="s2">"features joined"</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="files-sql-and-changes">
+<span id="usage-gallery-7-advanced-escape-hatches"></span><h2>7. Files, SQL and changes<a class="headerlink" href="#files-sql-and-changes" title="Link to this heading">¶</a></h2>
+<section id="gffwriter-write-a-file">
+<span id="usage-gallery-71-gffwriter-emit-new-annotation-files"></span><h3>7.1 <code class="docutils literal notranslate"><span class="pre">GFFWriter</span></code>: write a file<a class="headerlink" href="#gffwriter-write-a-file" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">GFFWriter</span>
+
+<span class="k">with</span> <span class="n">GFFWriter</span><span class="p">(</span><span class="s2">"subset.gff3"</span><span class="p">)</span> <span class="k">as</span> <span class="n">writer</span><span class="p">:</span>
+    <span class="n">writer</span><span class="o">.</span><span class="n">write_gene_recs</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="s2">"FBgn0031208"</span><span class="p">)</span>      <span class="c1"># the gene and everything below it</span>
+    <span class="n">writer</span><span class="o">.</span><span class="n">write_rec</span><span class="p">(</span><span class="n">db</span><span class="p">[</span><span class="s2">"Fk_gene_1"</span><span class="p">])</span>
+    <span class="n">writer</span><span class="o">.</span><span class="n">write_recs</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"pcr_product"</span><span class="p">))</span>
+
+<span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="s2">"subset.gff3"</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">)</span> <span class="k">as</span> <span class="n">subset</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">subset</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>19
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">write_mRNA_children</span></code> and <code class="docutils literal notranslate"><span class="pre">write_exon_children</span></code> write a transcript or an exon with its
+direct children.</p>
+</section>
+<section id="parse-gff-read-a-file-without-a-database">
+<span id="usage-gallery-72-iterate-a-raw-file-without-building-a-database"></span><h3>7.2 <code class="docutils literal notranslate"><span class="pre">parse_gff()</span></code>: read a file without a database<a class="headerlink" href="#parse-gff-read-a-file-without-a-database" title="Link to this heading">¶</a></h3>
+<p>It is strict by default and raises <code class="docutils literal notranslate"><span class="pre">GFFFormatError</span></code>. These arguments read what
+<code class="docutils literal notranslate"><span class="pre">create_db</span></code> reads, and collect the violations:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">parse_gff</span>
+
+<span class="n">records</span> <span class="o">=</span> <span class="n">parse_gff</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">validation</span><span class="o">=</span><span class="s2">"gffutils"</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">record</span><span class="o">.</span><span class="n">featuretype</span> <span class="o">==</span> <span class="s2">"exon"</span> <span class="k">for</span> <span class="n">record</span> <span class="ow">in</span> <span class="n">records</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">records</span><span class="o">.</span><span class="n">warnings</span><span class="p">))</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>6 1
+</pre></div>
+</div>
+</section>
+<section id="dataiterator-the-same-as-feature-objects">
+<span id="usage-gallery-73-dataiterator-legacy-compatible-streaming-reader"></span><h3>7.3 <code class="docutils literal notranslate"><span class="pre">DataIterator</span></code>: the same, as <code class="docutils literal notranslate"><span class="pre">Feature</span></code> objects<a class="headerlink" href="#dataiterator-the-same-as-feature-objects" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">DataIterator</span>
+
+<span class="nb">print</span><span class="p">([</span><span class="n">feature</span><span class="o">.</span><span class="n">featuretype</span> <span class="k">for</span> <span class="n">feature</span> <span class="ow">in</span> <span class="n">DataIterator</span><span class="p">(</span><span class="n">source</span><span class="p">)][:</span><span class="mi">3</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['gene', 'mRNA', 'mRNA']
+</pre></div>
+</div>
+</section>
+<section id="parse-bytes-from-memory">
+<span id="usage-gallery-74-parse-bytes-drive-the-parser-from-in-memory-bytes"></span><h3>7.4 <code class="docutils literal notranslate"><span class="pre">parse_bytes()</span></code>: from memory<a class="headerlink" href="#parse-bytes-from-memory" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">parse_bytes</span>
+
+<span class="k">for</span> <span class="n">record</span> <span class="ow">in</span> <span class="n">parse_bytes</span><span class="p">(</span><span class="sa">b</span><span class="s2">"chr1</span><span class="se">\t</span><span class="s2">rs</span><span class="se">\t</span><span class="s2">exon</span><span class="se">\t</span><span class="s2">1</span><span class="se">\t</span><span class="s2">100</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">+</span><span class="se">\t</span><span class="s2">.</span><span class="se">\t</span><span class="s2">ID=e1</span><span class="se">\n</span><span class="s2">"</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">record</span><span class="o">.</span><span class="n">featuretype</span><span class="p">,</span> <span class="n">record</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">record</span><span class="o">.</span><span class="n">end</span><span class="p">,</span> <span class="n">record</span><span class="o">.</span><span class="n">attributes_dict</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>exon 1 100 {'ID': ['e1']}
+</pre></div>
+</div>
+</section>
+<section id="execute-your-own-sql">
+<span id="usage-gallery-75-execute-raw-sql-escape-hatch"></span><h3>7.5 <code class="docutils literal notranslate"><span class="pre">execute()</span></code>: your own SQL<a class="headerlink" href="#execute-your-own-sql" title="Link to this heading">¶</a></h3>
+<p>The <a class="reference internal" href="schema_v2.html"><span class="doc">schema page</span></a> describes the tables.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">    SELECT featuretype, count(*), max("end" - start + 1)</span>
+<span class="s2">    FROM features</span>
+<span class="s2">    GROUP BY featuretype</span>
+<span class="s2">    ORDER BY count(*) DESC, featuretype</span>
+<span class="s2">    LIMIT 2</span>
+<span class="s2">"""</span><span class="p">)</span><span class="o">.</span><span class="n">fetchall</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>[('exon', 6, 1292), ('CDS', 5, 1001)]
+</pre></div>
+</div>
+<p>For a query with <code class="docutils literal notranslate"><span class="pre">?</span></code> parameters use <code class="docutils literal notranslate"><span class="pre">db.conn.execute(sql,</span> <span class="pre">[...])</span></code>. Read a result to the end
+before you call anything else on <code class="docutils literal notranslate"><span class="pre">db</span></code>, because the next call replaces it.</p>
+</section>
+<section id="set-pragmas-and-analyze">
+<span id="usage-gallery-76-analyze-set-pragmas-duckdb-tuning"></span><h3>7.6 <code class="docutils literal notranslate"><span class="pre">set_pragmas()</span></code> and <code class="docutils literal notranslate"><span class="pre">analyze()</span></code><a class="headerlink" href="#set-pragmas-and-analyze" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">set_pragmas</span></code> changes DuckDB settings for this handle. SQLite settings, which ported code
+may pass, are ignored. <code class="docutils literal notranslate"><span class="pre">analyze</span></code> refreshes DuckDB’s statistics after many changes.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span><span class="o">.</span><span class="n">set_pragmas</span><span class="p">({</span><span class="s2">"threads"</span><span class="p">:</span> <span class="mi">4</span><span class="p">,</span> <span class="s2">"memory_limit"</span><span class="p">:</span> <span class="s2">"2GB"</span><span class="p">})</span>
+<span class="n">db</span><span class="o">.</span><span class="n">analyze</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT current_setting('threads')"</span><span class="p">)</span><span class="o">.</span><span class="n">fetchone</span><span class="p">()[</span><span class="mi">0</span><span class="p">])</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>4
+</pre></div>
+</div>
+</section>
+<section id="update-delete-and-add-relation">
+<span id="usage-gallery-77-delete-update-add-relation"></span><h3>7.7 <code class="docutils literal notranslate"><span class="pre">update()</span></code>, <code class="docutils literal notranslate"><span class="pre">delete()</span></code> and <code class="docutils literal notranslate"><span class="pre">add_relation()</span></code><a class="headerlink" href="#update-delete-and-add-relation" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">update()</span></code> takes features, a file or another database, and treats them as <code class="docutils literal notranslate"><span class="pre">create_db</span></code>
+does: a taken ID raises <code class="docutils literal notranslate"><span class="pre">DuplicateIDError</span></code> unless you pass a <code class="docutils literal notranslate"><span class="pre">merge_strategy</span></code>. Derived
+introns need one here, because an intron takes its ID from the exons around it and one of
+these exons has none.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">Feature</span>
+
+<span class="n">probe</span> <span class="o">=</span> <span class="n">Feature</span><span class="p">(</span>
+    <span class="n">seqid</span><span class="o">=</span><span class="s2">"chr2L"</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="s2">"custom"</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mi">7700</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="mi">7800</span><span class="p">,</span> <span class="n">strand</span><span class="o">=</span><span class="s2">"+"</span><span class="p">,</span>
+    <span class="n">attributes</span><span class="o">=</span><span class="p">{</span><span class="s2">"ID"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"probe1"</span><span class="p">],</span> <span class="s2">"Parent"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"FBtr0300689"</span><span class="p">]},</span>
+<span class="p">)</span>
+<span class="n">db</span><span class="o">.</span><span class="n">update</span><span class="p">([</span><span class="n">probe</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">parents</span><span class="p">(</span><span class="s2">"probe1"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mi">1</span><span class="p">)])</span>
+
+<span class="n">db</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">create_introns</span><span class="p">(),</span> <span class="n">merge_strategy</span><span class="o">=</span><span class="s2">"create_unique"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">(</span><span class="s2">"intron"</span><span class="p">))</span>
+
+<span class="n">db</span><span class="o">.</span><span class="n">add_relation</span><span class="p">(</span><span class="s2">"Fk_gene_1"</span><span class="p">,</span> <span class="s2">"Fk_gene_2"</span><span class="p">)</span>          <span class="c1"># parent, child</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"Fk_gene_1"</span><span class="p">)])</span>
+
+<span class="n">db</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="s2">"probe1"</span><span class="p">)</span>                                <span class="c1"># an ID, a feature, or a list of them</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"probe1"</span> <span class="ow">in</span> <span class="n">db</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['FBtr0300689']
+6
+['transcript_Fk_gene_1', 'Fk_gene_1:1', 'CDS:Fk_gene_1:1', 'Fk_gene_2', 'transcript_Fk_gene_2', 'Fk_gene_2:1']
+False
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">add_relations([(parent,</span> <span class="pre">child),</span> <span class="pre">...])</span></code> adds many links at once, which is much faster than
+a call for each. Every change is one transaction, so a failure leaves the database as it was.</p>
+</section>
+<section id="export-sqlite-a-file-for-gffutils">
+<span id="usage-gallery-78-export-sqlite-produce-a-legacy-gffutils-readable-file"></span><h3>7.8 <code class="docutils literal notranslate"><span class="pre">export_sqlite()</span></code>: a file for gffutils<a class="headerlink" href="#export-sqlite-a-file-for-gffutils" title="Link to this heading">¶</a></h3>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">export_sqlite</span>
+
+<span class="n">export_sqlite</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">conn</span><span class="p">,</span> <span class="s2">"legacy.db"</span><span class="p">)</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">gffutils</span>
+
+<span class="n">legacy</span> <span class="o">=</span> <span class="n">gffutils</span><span class="o">.</span><span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"legacy.db"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">legacy</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">()</span> <span class="o">==</span> <span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>True
+</pre></div>
+</div>
+</section>
+</section>
+<section id="all-together">
+<span id="usage-gallery-8-putting-it-all-together-end-to-end-ml-pipeline"></span><h2>8. All together<a class="headerlink" href="#all-together" title="Link to this heading">¶</a></h2>
+<p>Build a database, choose transcripts with SQL, and get their exons as arrays:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+
+<span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">"annotation.duckdb"</span><span class="p">,</span> <span class="n">force</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="n">ids</span> <span class="o">=</span> <span class="p">[</span><span class="n">row</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">        SELECT f.id</span>
+<span class="s2">        FROM features f</span>
+<span class="s2">        JOIN attributes a ON a.feature_id = f.id</span>
+<span class="s2">        WHERE f.featuretype = 'mRNA'</span>
+<span class="s2">          AND a.key = 'score_text' AND a.value = 'Strongly Supported'</span>
+<span class="s2">    """</span><span class="p">)</span><span class="o">.</span><span class="n">fetchall</span><span class="p">()]</span>
+    <span class="n">exons</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children_batched</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">)</span><span class="o">.</span><span class="n">sort_by</span><span class="p">(</span><span class="s2">"start"</span><span class="p">)</span>
+
+<span class="n">starts</span> <span class="o">=</span> <span class="n">exons</span><span class="o">.</span><span class="n">column</span><span class="p">(</span><span class="s2">"start"</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+<span class="n">lengths</span> <span class="o">=</span> <span class="n">exons</span><span class="o">.</span><span class="n">column</span><span class="p">(</span><span class="s2">"end"</span><span class="p">)</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span> <span class="o">-</span> <span class="n">starts</span> <span class="o">+</span> <span class="mi">1</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ids</span><span class="p">,</span> <span class="n">starts</span><span class="p">,</span> <span class="n">lengths</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>['FBtr0300689'] [7529 8193] [ 588 1292]
+</pre></div>
+</div>
+<p><a class="reference internal" href="cookbook_ml_workflows.html"><span class="doc">Machine learning workflows</span></a> continues from here to PyTorch, and
+<a class="reference internal" href="performance.html"><span class="doc">Performance</span></a> has timings on whole genomes.</p>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="gallery.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Analysis gallery</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="modes.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Compatibility &amp; strict modes</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, Kuan-Hao Chao
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            <div class="icons">
+              <a class="muted-link " href="https://github.com/Kuanhao-Chao/gffbase" aria-label="GitHub"><svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.011.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.441.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg></a>
+              
+            </div>
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Usage gallery</a><ul>
+<li><a class="reference internal" href="#building-and-opening-a-database">1. Building and opening a database</a><ul>
+<li><a class="reference internal" href="#from-a-file">1.1 From a file</a></li>
+<li><a class="reference internal" href="#in-memory">1.2 In memory</a></li>
+<li><a class="reference internal" href="#open-a-database-again">1.3 Open a database again</a></li>
+<li><a class="reference internal" href="#from-a-string">1.4 From a string</a></li>
+<li><a class="reference internal" href="#change-features-on-the-way-in-and-tune-ingest">1.5 Change features on the way in, and tune ingest</a></li>
+<li><a class="reference internal" href="#compat-and-strict">1.6 <code class="docutils literal notranslate"><span class="pre">compat</span></code> and <code class="docutils literal notranslate"><span class="pre">strict</span></code></a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#features-and-their-relations">2. Features and their relations</a><ul>
+<li><a class="reference internal" href="#children-down-the-hierarchy">2.1 <code class="docutils literal notranslate"><span class="pre">children()</span></code>: down the hierarchy</a></li>
+<li><a class="reference internal" href="#parents-up-the-hierarchy">2.2 <code class="docutils literal notranslate"><span class="pre">parents()</span></code>: up the hierarchy</a></li>
+<li><a class="reference internal" href="#features-of-type-and-all-features">2.3 <code class="docutils literal notranslate"><span class="pre">features_of_type()</span></code> and <code class="docutils literal notranslate"><span class="pre">all_features()</span></code></a></li>
+<li><a class="reference internal" href="#one-feature-by-id-and-counts">2.4 One feature by ID, and counts</a></li>
+<li><a class="reference internal" href="#attribute-search-text-in-any-attribute">2.5 <code class="docutils literal notranslate"><span class="pre">attribute_search()</span></code>: text in any attribute</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#regions">3. Regions</a><ul>
+<li><a class="reference internal" href="#region-what-overlaps-an-interval">3.1 <code class="docutils literal notranslate"><span class="pre">region()</span></code>: what overlaps an interval</a></li>
+<li><a class="reference internal" href="#what-lies-inside-an-interval">3.2 What lies inside an interval</a></li>
+<li><a class="reference internal" href="#what-overlaps-a-feature">3.3 What overlaps a feature</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#the-feature-object">4. The <code class="docutils literal notranslate"><span class="pre">Feature</span></code> object</a><ul>
+<li><a class="reference internal" href="#columns">4.1 Columns</a></li>
+<li><a class="reference internal" href="#attributes">4.2 Attributes</a></li>
+<li><a class="reference internal" href="#change-a-feature-and-save-it">4.3 Change a feature and save it</a></li>
+<li><a class="reference internal" href="#write-a-feature-as-a-line">4.4 Write a feature as a line</a></li>
+<li><a class="reference internal" href="#get-its-sequence">4.5 Get its sequence</a></li>
+<li><a class="reference internal" href="#turn-it-into-json">4.6 Turn it into JSON</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#tables-many-features-in-one-query">5. Tables: many features in one query</a><ul>
+<li><a class="reference internal" href="#children-batched">5.1 <code class="docutils literal notranslate"><span class="pre">children_batched()</span></code></a></li>
+<li><a class="reference internal" href="#as-a-pandas-dataframe">5.2 As a pandas dataframe</a></li>
+<li><a class="reference internal" href="#as-a-polars-dataframe">5.3 As a polars dataframe</a></li>
+<li><a class="reference internal" href="#parents-batched">5.4 <code class="docutils literal notranslate"><span class="pre">parents_batched()</span></code></a></li>
+<li><a class="reference internal" href="#region-batched">5.5 <code class="docutils literal notranslate"><span class="pre">region_batched()</span></code></a></li>
+<li><a class="reference internal" href="#only-what-lies-inside-each-region">5.6 Only what lies inside each region</a></li>
+<li><a class="reference internal" href="#to-table-a-whole-feature-type">5.7 <code class="docutils literal notranslate"><span class="pre">to_table()</span></code>: a whole feature type</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#deriving-features">6. Deriving features</a><ul>
+<li><a class="reference internal" href="#interfeatures-the-gaps-between-features">6.1 <code class="docutils literal notranslate"><span class="pre">interfeatures()</span></code>: the gaps between features</a></li>
+<li><a class="reference internal" href="#merge-and-merge-all-join-overlapping-features">6.2 <code class="docutils literal notranslate"><span class="pre">merge()</span></code> and <code class="docutils literal notranslate"><span class="pre">merge_all()</span></code>: join overlapping features</a></li>
+<li><a class="reference internal" href="#create-introns-and-create-splice-sites">6.3 <code class="docutils literal notranslate"><span class="pre">create_introns()</span></code> and <code class="docutils literal notranslate"><span class="pre">create_splice_sites()</span></code></a></li>
+<li><a class="reference internal" href="#bed12-a-line-for-a-genome-browser">6.4 <code class="docutils literal notranslate"><span class="pre">bed12()</span></code>: a line for a genome browser</a></li>
+<li><a class="reference internal" href="#children-bp-the-summed-length-of-children">6.5 <code class="docutils literal notranslate"><span class="pre">children_bp()</span></code>: the summed length of children</a></li>
+<li><a class="reference internal" href="#iter-by-parent-childs-each-feature-with-its-children">6.6 <code class="docutils literal notranslate"><span class="pre">iter_by_parent_childs()</span></code>: each feature with its children</a></li>
+<li><a class="reference internal" href="#features-written-on-several-lines">6.7 Features written on several lines</a></li>
+<li><a class="reference internal" href="#validate-check-a-database">6.8 <code class="docutils literal notranslate"><span class="pre">validate()</span></code>: check a database</a></li>
+<li><a class="reference internal" href="#upgrading-a-database-from-gffbase-0-1">6.9 Upgrading a database from gffbase 0.1</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#files-sql-and-changes">7. Files, SQL and changes</a><ul>
+<li><a class="reference internal" href="#gffwriter-write-a-file">7.1 <code class="docutils literal notranslate"><span class="pre">GFFWriter</span></code>: write a file</a></li>
+<li><a class="reference internal" href="#parse-gff-read-a-file-without-a-database">7.2 <code class="docutils literal notranslate"><span class="pre">parse_gff()</span></code>: read a file without a database</a></li>
+<li><a class="reference internal" href="#dataiterator-the-same-as-feature-objects">7.3 <code class="docutils literal notranslate"><span class="pre">DataIterator</span></code>: the same, as <code class="docutils literal notranslate"><span class="pre">Feature</span></code> objects</a></li>
+<li><a class="reference internal" href="#parse-bytes-from-memory">7.4 <code class="docutils literal notranslate"><span class="pre">parse_bytes()</span></code>: from memory</a></li>
+<li><a class="reference internal" href="#execute-your-own-sql">7.5 <code class="docutils literal notranslate"><span class="pre">execute()</span></code>: your own SQL</a></li>
+<li><a class="reference internal" href="#set-pragmas-and-analyze">7.6 <code class="docutils literal notranslate"><span class="pre">set_pragmas()</span></code> and <code class="docutils literal notranslate"><span class="pre">analyze()</span></code></a></li>
+<li><a class="reference internal" href="#update-delete-and-add-relation">7.7 <code class="docutils literal notranslate"><span class="pre">update()</span></code>, <code class="docutils literal notranslate"><span class="pre">delete()</span></code> and <code class="docutils literal notranslate"><span class="pre">add_relation()</span></code></a></li>
+<li><a class="reference internal" href="#export-sqlite-a-file-for-gffutils">7.8 <code class="docutils literal notranslate"><span class="pre">export_sqlite()</span></code>: a file for gffutils</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#all-together">8. All together</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=0e7715fb"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>

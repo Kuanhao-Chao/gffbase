@@ -1,0 +1,680 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Migrating from gffutils to gffbase" href="migration.html"><link rel="prev" title="Command line" href="cli.html">
+        <link rel="canonical" href="https://khchao.com/gffbase/content/connections.html">
+        <link rel="prefetch" href="../_static/logo.svg" as="image">
+
+    <link rel="shortcut icon" href="../_static/favicon.svg"><!-- Generated with Sphinx 9.1.0 and Furo 2025.12.19 -->
+        <title>Connections &amp; concurrency - GFFBase</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">GFFBase</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../_static/logo.svg" alt="Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Getting started</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="modes.html">Compatibility &amp; strict modes</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Using GFFBase</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="usage_gallery.html">Usage gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="gallery.html">Analysis gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cli.html">Command line</a></li>
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Connections &amp; concurrency</a></li>
+<li class="toctree-l1"><a class="reference internal" href="migration.html">Migrating from <code class="docutils literal notranslate"><span class="pre">gffutils</span></code> to <code class="docutils literal notranslate"><span class="pre">gffbase</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="noisy_files.html">Noisy and non-standard files</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="cookbooks.html">Cookbooks</a><input aria-label="Toggle navigation of Cookbooks" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_gencode_ensembl.html">GENCODE and Ensembl GTF cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_refseq.html">NCBI RefSeq GFF3 cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_mane.html">MANE cookbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cookbook_ml_workflows.html">Machine learning workflows</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Background</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="performance.html">Performance</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tuning.html">Memory and performance tuning</a></li>
+<li class="toctree-l1"><a class="reference internal" href="methodology.html">Benchmark methodology</a></li>
+<li class="toctree-l1"><a class="reference internal" href="datasets.html">Datasets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="schema_v2.html">Database schema</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">API reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently asked questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1"><a class="reference internal" href="citation.html">Citation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="license.html">License</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contact.html">Contact</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Project</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing and release gates</a></li>
+<li class="toctree-l1"><a class="reference internal" href="roadmap.html">Roadmap</a></li>
+<li class="toctree-l1"><a class="reference internal" href="changelog.html">Changelog</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contributing to GFFBase</a></li>
+<li class="toctree-l1"><a class="reference internal" href="security.html">Security Policy</a></li>
+<li class="toctree-l1"><a class="reference internal" href="advisory_sql_injection.html">Security advisory — SQL injection via <code class="docutils literal notranslate"><span class="pre">order_by</span></code> and <code class="docutils literal notranslate"><span class="pre">set_pragmas</span></code></a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/Kuanhao-Chao/gffbase/blob/main/docs/source/content/connections.rst?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/Kuanhao-Chao/gffbase/edit/main/docs/source/content/connections.rst" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="connections-concurrency">
+<span id="connections-connections-concurrency"></span><h1>Connections &amp; concurrency<a class="headerlink" href="#connections-concurrency" title="Link to this heading">¶</a></h1>
+<p>A writable connection holds an exclusive lock on the database file until it
+is closed: while it is open, no other process can open the file, even
+read-only. That decides how long a handle should live, why <code class="docutils literal notranslate"><span class="pre">read_only=True</span></code>
+exists, and how a pool of worker processes should open a database.</p>
+<p>The examples on this page run in order, in one Python session, starting from
+a GENCODE excerpt that ships with GFFBase:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">gffbase</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureDB</span><span class="p">,</span> <span class="n">create_db</span>
+
+<span class="n">path</span> <span class="o">=</span> <span class="n">gffbase</span><span class="o">.</span><span class="n">example_filename</span><span class="p">(</span><span class="s2">"gencode-v19.gtf"</span><span class="p">)</span>
+</pre></div>
+</div>
+<hr class="docutils" />
+<section id="close-what-you-open">
+<span id="connections-close-what-you-open"></span><h2>Close what you open<a class="headerlink" href="#close-what-you-open" title="Link to this heading">¶</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s2">"gencode.duckdb"</span><span class="p">,</span> <span class="n">force</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>       <span class="c1"># 21; the lock is held in here</span>
+
+<span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="p">[</span><span class="s2">"ENSG00000223972.4"</span><span class="p">]</span><span class="o">.</span><span class="n">end</span><span class="p">)</span>       <span class="c1"># 14412; and in here</span>
+
+<span class="n">db</span> <span class="o">=</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">)</span>             <span class="c1"># or close the handle yourself</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="p">[</span><span class="s2">"ENSG00000223972.4"</span><span class="p">]</span><span class="o">.</span><span class="n">start</span><span class="p">)</span>     <span class="c1"># 11869</span>
+<span class="k">finally</span><span class="p">:</span>
+    <span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">close()</span></code> can be called more than once. Using a handle after it raises
+<code class="docutils literal notranslate"><span class="pre">ClosedDatabaseError</span></code>, which names the call, rather than DuckDB’s bare
+<code class="docutils literal notranslate"><span class="pre">ConnectionException</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClosedDatabaseError</span>
+
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>                                   <span class="c1"># a second close() does nothing</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">db</span><span class="p">[</span><span class="s2">"ENSG00000223972.4"</span><span class="p">]</span>
+<span class="k">except</span> <span class="n">ClosedDatabaseError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">exc</span><span class="p">)</span>
+<span class="c1"># query() on a closed FeatureDB: the connection was released by close(). Open a</span>
+<span class="c1"># new FeatureDB, or use `with FeatureDB(path) as db:` to scope it.</span>
+</pre></div>
+</div>
+<section id="what-happens-if-you-don-t">
+<span id="connections-what-happens-if-you-dont"></span><h3>What happens if you don’t<a class="headerlink" href="#what-happens-if-you-don-t" title="Link to this heading">¶</a></h3>
+<p>Nothing goes wrong until something else needs the file. Then:</p>
+<ul class="simple">
+<li><p>another process cannot open it at all, even read-only, which is how a
+pool of workers fails;</p></li>
+<li><p>on Windows it cannot be deleted or replaced, so a pipeline that rebuilds the
+database fails at that step;</p></li>
+<li><p>the lock goes only when Python garbage-collects the handle, at a time you do
+not control.</p></li>
+</ul>
+</section>
+<section id="whose-connection-is-it">
+<span id="connections-whose-connection-is-it"></span><h3>Whose connection is it?<a class="headerlink" href="#whose-connection-is-it" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">close()</span></code> closes the connection only when GFFBase opened it:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">duckdb</span>
+
+<span class="n">con</span> <span class="o">=</span> <span class="n">duckdb</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">)</span>
+<span class="n">db</span> <span class="o">=</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="n">con</span><span class="p">)</span>
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT count(*) FROM features"</span><span class="p">)</span><span class="o">.</span><span class="n">fetchone</span><span class="p">())</span>   <span class="c1"># (21,): con is yours</span>
+<span class="n">con</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">create_db()</span></code> opens its own connection, so the handle it returns owns it, and
+<code class="docutils literal notranslate"><span class="pre">with</span> <span class="pre">create_db(...)</span></code> releases it.</p>
+<hr class="docutils" />
+</section>
+</section>
+<section id="reading-from-many-processes">
+<span id="connections-reading-from-many-processes"></span><h2>Reading from many processes<a class="headerlink" href="#reading-from-many-processes" title="Link to this heading">¶</a></h2>
+<p>Any number of processes can read one file at once when each opens it with
+<code class="docutils literal notranslate"><span class="pre">read_only=True</span></code>, as long as none has it open for writing:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span> <span class="o">=</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">,</span> <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>           <span class="c1"># 21</span>
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>That is how a PyTorch <code class="docutils literal notranslate"><span class="pre">DataLoader</span></code> with <code class="docutils literal notranslate"><span class="pre">num_workers</span> <span class="pre">&gt;</span> <span class="pre">1</span></code>, or a
+<code class="docutils literal notranslate"><span class="pre">multiprocessing.Pool</span></code> over one annotation, should open it. Saved as a script
+and run, this prints the number of exons across the four workers:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">multiprocessing</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">mp</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">gffbase</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureDB</span>
+
+<span class="n">DB</span> <span class="o">=</span> <span class="s2">"gencode.duckdb"</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">exons_for</span><span class="p">(</span><span class="n">transcript_ids</span><span class="p">):</span>
+    <span class="c1"># Each worker opens its own handle.</span>
+    <span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="n">DB</span><span class="p">,</span> <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+        <span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">children_batched</span><span class="p">(</span><span class="n">transcript_ids</span><span class="p">,</span> <span class="n">featuretype</span><span class="o">=</span><span class="s2">"exon"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"arrow"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">table</span><span class="o">.</span><span class="n">num_rows</span>
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
+    <span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="n">DB</span><span class="p">,</span> <span class="n">read_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+        <span class="n">ids</span> <span class="o">=</span> <span class="p">[</span><span class="n">f</span><span class="o">.</span><span class="n">id</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"transcript"</span><span class="p">)]</span>
+    <span class="n">chunks</span> <span class="o">=</span> <span class="p">[</span><span class="n">ids</span><span class="p">[</span><span class="n">i</span><span class="p">::</span><span class="mi">4</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">4</span><span class="p">)]</span>
+
+    <span class="k">with</span> <span class="n">mp</span><span class="o">.</span><span class="n">Pool</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span> <span class="k">as</span> <span class="n">pool</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">pool</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">exons_for</span><span class="p">,</span> <span class="n">chunks</span><span class="p">)))</span>   <span class="c1"># 16</span>
+</pre></div>
+</div>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Open the handle inside the worker. A DuckDB connection is not safe to carry
+across <code class="docutils literal notranslate"><span class="pre">fork</span></code>, so a <code class="docutils literal notranslate"><span class="pre">FeatureDB</span></code> made in the parent must not be handed to
+the workers.</p>
+</div>
+<section id="what-read-only-refuses">
+<span id="connections-what-read-only-refuses"></span><h3>What read-only refuses<a class="headerlink" href="#what-read-only-refuses" title="Link to this heading">¶</a></h3>
+<p>Every write raises <code class="docutils literal notranslate"><span class="pre">ReadOnlyError</span></code>: <code class="docutils literal notranslate"><span class="pre">update()</span></code>, <code class="docutils literal notranslate"><span class="pre">delete()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">add_relation()</span></code>, <code class="docutils literal notranslate"><span class="pre">add_relations()</span></code>, <code class="docutils literal notranslate"><span class="pre">analyze()</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">gffbase.migrate.coalesce_multipart()</span></code>. Two calls are allowed on purpose:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">set_pragmas()</span></code>: <code class="docutils literal notranslate"><span class="pre">SET</span></code> changes the session, not the file, and refusing
+it would break the <code class="docutils literal notranslate"><span class="pre">pragmas=</span></code> argument ported <code class="docutils literal notranslate"><span class="pre">gffutils</span></code> code often
+passes.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">execute()</span></code>: it runs your own SQL, and DuckDB’s refusal of a write names
+the statement it rejected.</p></li>
+</ul>
+</section>
+<section id="schema-upgrades-are-disabled">
+<span id="connections-schema-upgrades-are-disabled"></span><h3>Schema upgrades are disabled<a class="headerlink" href="#schema-upgrades-are-disabled" title="Link to this heading">¶</a></h3>
+<p>Opening a database that gffbase 0.1 wrote (schema v1) normally upgrades it in
+place, which writes to the file. Under <code class="docutils literal notranslate"><span class="pre">read_only=True</span></code> the default
+<code class="docutils literal notranslate"><span class="pre">upgrade=&quot;auto&quot;</span></code> becomes <code class="docutils literal notranslate"><span class="pre">&quot;never&quot;</span></code>, and the database opens in v1 compatibility
+mode. To upgrade it, run this once:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>gffbase<span class="w"> </span>migrate<span class="w"> </span>old.duckdb
+</pre></div>
+</div>
+<hr class="docutils" />
+</section>
+</section>
+<section id="one-handle-one-thread">
+<span id="connections-one-handle-one-thread"></span><h2>One handle, one thread<a class="headerlink" href="#one-handle-one-thread" title="Link to this heading">¶</a></h2>
+<p>Two threads must not use one DuckDB connection at the same time, so they must
+not share a <code class="docutils literal notranslate"><span class="pre">FeatureDB</span></code>. Give each thread its own handle:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+
+<span class="n">answers</span> <span class="o">=</span> <span class="p">[]</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">count_children</span><span class="p">():</span>
+    <span class="k">with</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">mine</span><span class="p">:</span>
+        <span class="n">answers</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">mine</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"ENSG00000223972.4"</span><span class="p">))))</span>
+
+<span class="n">threads</span> <span class="o">=</span> <span class="p">[</span><span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span><span class="n">target</span><span class="o">=</span><span class="n">count_children</span><span class="p">)</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">4</span><span class="p">)]</span>
+<span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">threads</span><span class="p">:</span>
+    <span class="n">t</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">threads</span><span class="p">:</span>
+    <span class="n">t</span><span class="o">.</span><span class="n">join</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">answers</span><span class="p">)</span>                               <span class="c1"># [20, 20, 20, 20]</span>
+</pre></div>
+</div>
+<p>Within one thread you can write in the middle of a loop. Each iterator reads
+its rows on a cursor of its own, so a write on the handle does not cut the
+loop short. This loop deletes each exon it passes and still visits all 21
+features:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s2">"scratch.duckdb"</span><span class="p">,</span> <span class="n">force</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">scratch</span><span class="p">:</span>
+    <span class="n">visited</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">for</span> <span class="n">feature</span> <span class="ow">in</span> <span class="n">scratch</span><span class="o">.</span><span class="n">all_features</span><span class="p">():</span>
+        <span class="n">visited</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="k">if</span> <span class="n">feature</span><span class="o">.</span><span class="n">featuretype</span> <span class="o">==</span> <span class="s2">"exon"</span><span class="p">:</span>
+            <span class="n">scratch</span><span class="o">.</span><span class="n">delete</span><span class="p">([</span><span class="n">feature</span><span class="o">.</span><span class="n">id</span><span class="p">])</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">visited</span><span class="p">,</span> <span class="n">scratch</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>   <span class="c1"># 21 5</span>
+</pre></div>
+</div>
+<p>Delete only what the loop has already handed you, or collect the IDs and
+delete them after the loop. A feature deleted before the loop reaches it can
+still be handed to you, and a discontinuous one then comes back as a plain
+feature with a single segment.</p>
+<section id="read-a-result-to-its-end">
+<span id="connections-read-a-result-to-its-end"></span><h3>Read a result to its end<a class="headerlink" href="#read-a-result-to-its-end" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">db.execute()</span></code> returns DuckDB’s own result, on the connection the handle’s
+other methods use, and a connection keeps one result at a time. The next
+query on it, including the one any GFFBase method runs, replaces a result you
+have not read to its end, and its remaining rows are lost without an error:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span> <span class="o">=</span> <span class="n">FeatureDB</span><span class="p">(</span><span class="s2">"gencode.duckdb"</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT id FROM features ORDER BY id"</span><span class="p">)</span>
+<span class="n">first_two</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">fetchmany</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">gene</span> <span class="o">=</span> <span class="n">db</span><span class="p">[</span><span class="s2">"ENSG00000223972.4"</span><span class="p">]</span>               <span class="c1"># a query on the same connection</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">first_two</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">fetchall</span><span class="p">()))</span>   <span class="c1"># 2 0: the other 19 rows are gone</span>
+</pre></div>
+</div>
+<p>Under DuckDB 2 a partly read result also stops a table from being registered on
+the connection, so <code class="docutils literal notranslate"><span class="pre">region_batched()</span></code>, which registers its regions before it
+queries, raises DuckDB’s <code class="docutils literal notranslate"><span class="pre">ResourceInUseException</span></code> naming the result in the
+way. Read what you start, or run a query you will read in part on a cursor of
+its own:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">rows</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT id FROM features ORDER BY id"</span><span class="p">)</span><span class="o">.</span><span class="n">fetchall</span><span class="p">()</span>   <span class="c1"># all of it</span>
+<span class="n">table</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">region_batched</span><span class="p">([(</span><span class="s2">"chr1"</span><span class="p">,</span> <span class="mi">11000</span><span class="p">,</span> <span class="mi">13000</span><span class="p">)])</span>
+
+<span class="n">cursor</span> <span class="o">=</span> <span class="n">db</span><span class="o">.</span><span class="n">conn</span><span class="o">.</span><span class="n">cursor</span><span class="p">()</span>                    <span class="c1"># a connection of its own, same database</span>
+<span class="n">two</span> <span class="o">=</span> <span class="n">cursor</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"SELECT id FROM features ORDER BY id"</span><span class="p">)</span><span class="o">.</span><span class="n">fetchmany</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">gene</span> <span class="o">=</span> <span class="n">db</span><span class="p">[</span><span class="s2">"ENSG00000223972.4"</span><span class="p">]</span>               <span class="c1"># leaves the cursor's result alone</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">two</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">cursor</span><span class="o">.</span><span class="n">fetchall</span><span class="p">()))</span>     <span class="c1"># 21</span>
+<span class="n">cursor</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>Under DuckDB 2, <code class="docutils literal notranslate"><span class="pre">db.conn.complete()</span></code> discards an unfinished result without
+reading it.</p>
+<hr class="docutils" />
+</section>
+</section>
+<section id="transactions-you-open">
+<span id="connections-transactions-you-open"></span><h2>Transactions you open<a class="headerlink" href="#transactions-you-open" title="Link to this heading">¶</a></h2>
+<p>Each GFFBase write (<code class="docutils literal notranslate"><span class="pre">update()</span></code>, <code class="docutils literal notranslate"><span class="pre">delete()</span></code>, <code class="docutils literal notranslate"><span class="pre">add_relation()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">add_relations()</span></code>, <code class="docutils literal notranslate"><span class="pre">coalesce_multipart()</span></code>) runs as one transaction, so it
+is applied whole or not at all. In a transaction you opened on <code class="docutils literal notranslate"><span class="pre">db.conn</span></code>,
+the write joins yours, and your <code class="docutils literal notranslate"><span class="pre">COMMIT</span></code> or <code class="docutils literal notranslate"><span class="pre">ROLLBACK</span></code> decides. When the
+transaction ends, the handle reloads what it caches about the database to
+route queries, such as how deep the hierarchy goes, so a write you rolled back
+leaves no trace in later answers.</p>
+<p>Inside the transaction, lookups by ID, counts, <code class="docutils literal notranslate"><span class="pre">children()</span></code> and
+<code class="docutils literal notranslate"><span class="pre">parents()</span></code> see its writes. The iterators (<code class="docutils literal notranslate"><span class="pre">all_features()</span></code>, <code class="docutils literal notranslate"><span class="pre">features_of_type()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">region()</span></code> and the rest) and the loading of a multipart feature’s segments
+read on cursors of their own, and see only what is committed:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span><span class="o">.</span><span class="n">conn</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"BEGIN TRANSACTION"</span><span class="p">)</span>
+<span class="n">db</span><span class="o">.</span><span class="n">delete</span><span class="p">(</span><span class="s2">"ENST00000450305.2"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"ENST00000450305.2"</span> <span class="ow">in</span> <span class="n">db</span><span class="p">)</span>                              <span class="c1"># False</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">children</span><span class="p">(</span><span class="s2">"ENSG00000223972.4"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="mi">1</span><span class="p">))))</span>   <span class="c1"># 3</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="nb">list</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">features_of_type</span><span class="p">(</span><span class="s2">"transcript"</span><span class="p">))))</span>           <span class="c1"># 4: committed rows only</span>
+<span class="n">db</span><span class="o">.</span><span class="n">conn</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"ROLLBACK"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"ENST00000450305.2"</span> <span class="ow">in</span> <span class="n">db</span><span class="p">)</span>                              <span class="c1"># True</span>
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>So commit before you iterate over what a transaction wrote.</p>
+<hr class="docutils" />
+</section>
+<section id="duckdb-versions-and-the-database-file">
+<span id="connections-duckdb-versions-and-the-database-file"></span><h2>DuckDB versions and the database file<a class="headerlink" href="#duckdb-versions-and-the-database-file" title="Link to this heading">¶</a></h2>
+<p>A GFFBase database is a DuckDB file. DuckDB 2 has its own storage format, which
+DuckDB 1.x cannot read, so <code class="docutils literal notranslate"><span class="pre">create_db</span></code> does not use it by default: under
+DuckDB 2 it writes the file in DuckDB 1.4’s format, <code class="docutils literal notranslate"><span class="pre">v1.4.0</span></code>, which every
+DuckDB GFFBase supports can open, 1.4.1 and later, 2.x included. Under DuckDB
+1.x it keeps DuckDB’s own default, which they all open too. On MANE, a file in
+DuckDB 1.4’s format answered identically under DuckDB 1.4.1, 1.5.5 and 2.0.1,
+and as fast under DuckDB 2 as one in DuckDB 2’s format; it was 6% larger.</p>
+<p>Writes keep a file’s format: <code class="docutils literal notranslate"><span class="pre">update()</span></code>, <code class="docutils literal notranslate"><span class="pre">gffbase</span> <span class="pre">migrate</span></code> and coalescing
+leave it in the format it was built in, under either DuckDB line.</p>
+<p><code class="docutils literal notranslate"><span class="pre">storage_compatibility_version</span></code> in <code class="docutils literal notranslate"><span class="pre">pragmas=</span></code> picks another format:
+<code class="docutils literal notranslate"><span class="pre">&quot;latest&quot;</span></code> for DuckDB 2’s own, smaller format, which only DuckDB 2 can open,
+or an older one such as <code class="docutils literal notranslate"><span class="pre">&quot;v1.2.0&quot;</span></code>. DuckDB reads this setting only while it
+creates a file, so GFFBase applies it then; set on a database that already
+exists, it changes nothing.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">db</span> <span class="o">=</span> <span class="n">create_db</span><span class="p">(</span>
+    <span class="n">path</span><span class="p">,</span>
+    <span class="s2">"annotation.duckdb"</span><span class="p">,</span>
+    <span class="n">force</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">pragmas</span><span class="o">=</span><span class="p">{</span><span class="s2">"storage_compatibility_version"</span><span class="p">:</span> <span class="s2">"latest"</span><span class="p">},</span>
+<span class="p">)</span>
+<span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>DuckDB 1.x cannot open a file in DuckDB 2’s format, whether it was built with
+<code class="docutils literal notranslate"><span class="pre">&quot;latest&quot;</span></code> or by GFFBase 0.3.1 under DuckDB 2. Opening one raises
+<code class="docutils literal notranslate"><span class="pre">SchemaVersionError</span></code>, which names the ways out: upgrade DuckDB (<code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span>
+<span class="pre">--upgrade</span> <span class="pre">'duckdb&gt;=2.0.1'</span></code>), or rebuild the database from its annotation file.
+Without the annotation file, DuckDB 2 can copy the database into DuckDB 1.4’s
+format, indexes included:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">duckdb</span>
+
+<span class="n">Path</span><span class="p">(</span><span class="s2">"portable.duckdb"</span><span class="p">)</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>   <span class="c1"># the copy needs an empty file</span>
+<span class="n">con</span> <span class="o">=</span> <span class="n">duckdb</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span>
+<span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"INSTALL spatial"</span><span class="p">)</span>  <span class="c1"># the R-tree index needs the spatial extension</span>
+<span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"LOAD spatial"</span><span class="p">)</span>
+<span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"ATTACH 'annotation.duckdb' AS old (READ_ONLY)"</span><span class="p">)</span>
+<span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"ATTACH 'portable.duckdb' AS new (STORAGE_VERSION 'v1.4.0')"</span><span class="p">)</span>
+<span class="n">con</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="s2">"COPY FROM DATABASE old TO new"</span><span class="p">)</span>
+<span class="n">con</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>DuckDB 2.0.0 is excluded from GFFBase’s requirements: when filtering a table in
+a file DuckDB 1.x wrote, it could miss rows holding NULL values, and every
+GFFBase database built under DuckDB 1.x is such a file. <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">gffbase</span></code>
+warns if it is installed anyway.</p>
+<hr class="docutils" />
+</section>
+<section id="in-memory-databases">
+<span id="connections-in-memory-databases"></span><h2>In-memory databases<a class="headerlink" href="#in-memory-databases" title="Link to this heading">¶</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">create_db</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s2">":memory:"</span><span class="p">)</span> <span class="k">as</span> <span class="n">db</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">db</span><span class="o">.</span><span class="n">count_features_of_type</span><span class="p">())</span>       <span class="c1"># 21</span>
+</pre></div>
+</div>
+<p>An in-memory database has no file and no lock, and is gone when its handle
+closes, which suits tests and one-off transformations. No other process can
+see it.</p>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="migration.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Migrating from <code class="docutils literal notranslate"><span class="pre">gffutils</span></code> to <code class="docutils literal notranslate"><span class="pre">gffbase</span></code></div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="cli.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Command line</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, Kuan-Hao Chao
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            <div class="icons">
+              <a class="muted-link " href="https://github.com/Kuanhao-Chao/gffbase" aria-label="GitHub"><svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.011.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.441.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.012 8.012 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg></a>
+              
+            </div>
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Connections &amp; concurrency</a><ul>
+<li><a class="reference internal" href="#close-what-you-open">Close what you open</a><ul>
+<li><a class="reference internal" href="#what-happens-if-you-don-t">What happens if you don’t</a></li>
+<li><a class="reference internal" href="#whose-connection-is-it">Whose connection is it?</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#reading-from-many-processes">Reading from many processes</a><ul>
+<li><a class="reference internal" href="#what-read-only-refuses">What read-only refuses</a></li>
+<li><a class="reference internal" href="#schema-upgrades-are-disabled">Schema upgrades are disabled</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#one-handle-one-thread">One handle, one thread</a><ul>
+<li><a class="reference internal" href="#read-a-result-to-its-end">Read a result to its end</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#transactions-you-open">Transactions you open</a></li>
+<li><a class="reference internal" href="#duckdb-versions-and-the-database-file">DuckDB versions and the database file</a></li>
+<li><a class="reference internal" href="#in-memory-databases">In-memory databases</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=0e7715fb"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
