@@ -325,6 +325,19 @@ def _inspect_wheel(path: Path, expected_version: str) -> ArtifactRecord:
     if not native[0].endswith(expected_suffix):
         _error(f"wheel {path.name!r} native extension suffix disagrees with target {target}")
 
+    converted = sorted(
+        name
+        for name, data in members.items()
+        if name.startswith("gffbase/")
+        and not name.endswith((".so", ".pyd", ".gz"))
+        and b"\r\n" in data
+    )
+    if converted:
+        _error(
+            f"wheel {path.name!r} has Windows line endings in {converted[:3]} and "
+            f"{len(converted)} files in all; it was built from a converted checkout"
+        )
+
     _validate_record(members, record_name, wheel=path.name)
     return ArtifactRecord(
         filename=path.name,

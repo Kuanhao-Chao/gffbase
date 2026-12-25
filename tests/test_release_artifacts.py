@@ -243,6 +243,34 @@ def test_wheel_metadata_contents_and_record_are_verified(
 
 
 @pytest.mark.parametrize(
+    ("name", "data", "accepted"),
+    [
+        ("gffbase/extra.py", b"x = 1\n", True),
+        ("gffbase/extra.py", b"x = 1\r\n", False),
+        ("gffbase/data/extra.gff3", b"##gff-version 3\r\n", False),
+        # Compressed bytes may hold any pair of values.
+        ("gffbase/data/extra.gff3.gz", b"\x1f\x8b\r\n", True),
+    ],
+)
+def test_wheel_text_files_have_the_same_line_endings_on_every_platform(
+    tmp_path: Path, name: str, data: bytes, accepted: bool
+):
+    """Git wrote CRLF into the checkout the Windows wheel was built from, so
+    its 74 text files differed from the other wheels' up to 0.4.0."""
+    path = _wheel(tmp_path, "windows-x86_64", extra_member=(name, data))
+    if accepted:
+        release_artifacts.inspect_artifact_set(
+            tmp_path, expected_version=VERSION, expected_targets=["windows-x86_64"]
+        )
+    else:
+        with pytest.raises(release_artifacts.ArtifactValidationError, match="line endings") as info:
+            release_artifacts.inspect_artifact_set(
+                tmp_path, expected_version=VERSION, expected_targets=["windows-x86_64"]
+            )
+        assert name in str(info.value) and path.name in str(info.value)
+
+
+@pytest.mark.parametrize(
     ("requirement", "accepted"),
     [
         ("duckdb>=1.4.1,!=2.0.0", True),
