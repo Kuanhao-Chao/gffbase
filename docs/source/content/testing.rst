@@ -104,8 +104,9 @@ published.
 If Python reports a version mismatch between gffbase and its compiled module, rebuild the module
 (``maturin develop --release``). Putting ``python/`` on ``PYTHONPATH`` does not help.
 
-``qualification.yml`` is started by hand. It runs the default tier on every supported system and Python
-version, with and without the R-tree, and every other tier on Linux.
+``qualification.yml`` runs before a release, and by hand. It runs the default tier with and without the R-tree
+on every supported Python version on Linux and Windows, and on the oldest and the newest one on macOS. Every
+other tier runs on Linux.
 
 .. _testing--ci-and-release-acceptance:
 

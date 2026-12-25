@@ -8,6 +8,46 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
+.. _changelog--unreleased:
+
+`Unreleased <https://github.com/Kuanhao-Chao/gffbase/compare/v0.4.0...HEAD>`__
+------------------------------------------------------------------------------
+
+.. _changelog--unreleased-fixed:
+
+Fixed
+~~~~~
+
+- **create_db stopped when undoing a step ran out of memory.** Strict mode joins lines that share an ID, and
+  a GTF's missing transcripts and genes are worked out, each in a step that is rolled back and tried again
+  with more memory when it runs out. The rollback ran at the limit that had just run out. When it ran out
+  too, on a nearly full disk for example, DuckDB invalidated the database and ``create_db`` raised
+  ``OutOfMemoryException``. The rollback now has all the memory DuckDB may use, and the step is tried again.
+
+- **A large GTF without gene lines could fill the disk under DuckDB 1.x.** Working out the genes paired every
+  exon with every gene on the same chromosome and strand before comparing their IDs, so the time and space grew
+  with the square of the number of genes. MANE without its gene and transcript lines used more than 6 GB of
+  temporary space and did not finish; it now loads in 20 s on a laptop. DuckDB 2 was not affected, and the
+  database is the same.
+
+.. _changelog--unreleased-testing-and-ci:
+
+Testing and CI
+~~~~~~~~~~~~~~
+
+- **The files in the Windows wheel are the same as in the others.** They had Windows line endings, from the
+  checkout the wheel was built in. The release now refuses such a wheel.
+- **The release run tests macOS on Python 3.11 and 3.15 only,** the oldest and the newest. Waiting for macOS
+  machines made up most of a 12-hour run. The macOS wheels are still installed and tried on all five versions.
+
+.. _changelog--unreleased-documentation:
+
+Documentation
+~~~~~~~~~~~~~
+
+- **Only the newest release is supported.** The security policy used to list every release since 0.2.1. Fixes go
+  into the newest one, which opens the databases of the others.
+
 .. _changelog--040:
 
 `0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24

@@ -356,6 +356,26 @@ def test_byte_pinned_measurement_artifacts_are_never_eol_converted():
         assert out == f"{rel}: text: unset", f"{rel} may be EOL-converted on checkout: {out!r}"
 
 
+def test_text_files_are_checked_out_with_the_same_line_endings_everywhere():
+    """The Windows wheel is built from a Windows checkout. Without `eol=lf`,
+    its files differed from every other wheel's in their line endings."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None or not (REPO_ROOT / ".git").exists():
+        pytest.skip("needs a git checkout")
+    for rel in ("python/gffbase/__init__.py", "python/gffbase/data/simple.gff3", "README.md"):
+        out = subprocess.run(
+            ["git", "check-attr", "eol", "--", rel],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert out == f"{rel}: eol: lf"
+        assert b"\r" not in (REPO_ROOT / rel).read_bytes(), rel
+
+
 def test_every_in_repo_path_named_in_prose_or_source_actually_exists():
     """A repo-relative path cited as a pointer must resolve.
 

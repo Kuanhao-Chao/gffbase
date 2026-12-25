@@ -212,6 +212,8 @@ class _FakeConnection:
     statement's first word(s) and its occurrence (1 for its first run) to the
     exception that run raises -- which is how a database DuckDB invalidated
     behaves: one statement runs out of memory, and the ones after it fail.
+    `log` lists what ran, on this connection and on its cursors, which are
+    connections of their own to the same database.
     """
 
     KINDS = ("BEGIN", "COMMIT", "ROLLBACK", "CHECKPOINT", "SET memory_limit")
@@ -220,6 +222,16 @@ class _FakeConnection:
         self.settings = settings
         self.fail = fail
         self.seen: dict[str, int] = {}
+        self.log: list[tuple[str, str]] = []
+        self.name = "main"
+
+    def cursor(self):
+        other = _FakeConnection(self.settings, self.fail)
+        other.seen, other.log, other.name = self.seen, self.log, "second"
+        return other
+
+    def close(self):
+        self.log.append((self.name, "close"))
 
     def execute(self, sql, params=None):
         import re
@@ -229,6 +241,7 @@ class _FakeConnection:
             return _Rows([(self.settings[setting.group(1)],)])
         kind = next((k for k in self.KINDS if sql.startswith(k)), sql)
         self.seen[kind] = self.seen.get(kind, 0) + 1
+        self.log.append((self.name, sql))
         exc = self.fail.get((kind, self.seen[kind]))
         if exc is not None:
             raise exc
@@ -278,6 +291,97 @@ def test_an_invalidated_database_after_running_out_is_reported_as_running_out(tm
     assert f"spills to {tmp_path / 'b.duckdb.tmp'}, on a disk with " in message
     assert " GiB free (max_temp_directory_size: 90% of available disk space)" in message
     assert "pragmas={'temp_directory'" in message and "pragmas={'memory_limit'" in message
+
+
+def test_a_step_whose_rollback_needs_more_memory_is_still_retried(tmp_path, monkeypatch):
+    """A rollback reads back what the step spilled. At the limit the step ran
+    out at, it ran out as well, and DuckDB invalidated the database: ingest
+    stopped where twice the limit would have done. Real DuckDB, because the
+    fix rests on what DuckDB lets a second connection do meanwhile."""
+    import duckdb
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "INGEST_MEMORY_LIMIT", 40 * 2**20)
+    dbfn = str(tmp_path / "rollback.duckdb")
+    con = duckdb.connect(dbfn)
+    con.execute("SET threads = 4")
+    con.execute(
+        "CREATE TABLE t AS SELECT i AS id, (i % 7)::INTEGER AS seg, 'v' || i AS v "
+        "FROM range(3000000) r(i)"
+    )
+    con.execute("CHECKPOINT")
+    before = con.execute("SELECT COUNT(*), SUM(seg), MAX(v) FROM t").fetchone()
+    # Room to spill for a while, so that there is something to read back.
+    con.execute("SET max_temp_directory_size = '30MB'")
+    budget = ingest._MemoryBudget(con, dbfn, None)
+    assert budget.active
+    limits = []
+
+    def step():
+        limits.append(budget.limit)
+        if len(limits) == 1:
+            con.execute("UPDATE t SET v = v || 'x', seg = seg + 1")
+        return con.execute("SELECT COUNT(*), SUM(seg), MAX(v) FROM t").fetchone()
+
+    assert budget.stage(step, {}) == before
+    assert limits == [40 * 2**20, 80 * 2**20]
+    assert _limit(con) == pytest.approx(80 * 2**20, rel=0.01)
+    con.close()
+
+
+def test_the_rollback_before_a_retry_runs_with_all_the_memory_there_is(tmp_path):
+    """A failed transaction takes no statement but ROLLBACK, so a second
+    connection raises the limit, which is the whole database's. The retry then
+    starts at twice the limit that ran out, not at everything."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+
+    con.log.clear()
+    budget.stage(short_once, {})
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+    assert con.log == [
+        ("main", "BEGIN TRANSACTION"),
+        ("second", f"SET memory_limit = '{4 * 2**30}B'"),
+        ("second", "close"),
+        ("main", "ROLLBACK"),
+        ("main", f"SET memory_limit = '{2 * INGEST_MEMORY_LIMIT}B'"),
+        ("main", "BEGIN TRANSACTION"),
+        ("main", "COMMIT"),
+    ]
+
+
+def test_a_retry_keeps_the_full_limit_when_duckdb_cannot_lower_it(tmp_path):
+    """Lowering the limit makes DuckDB write out what no longer fits, and it
+    refuses when it cannot, on a full disk for example. The retry then has
+    more memory than planned, which is no reason to stop."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path),
+        # 1 is the budget's own start, 2 the raise before the rollback.
+        {("SET memory_limit", 3): duckdb.OutOfMemoryException("Failed to change memory limit")},
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+        return "done"
+
+    assert budget.stage(short_once, {}) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, budget.ceiling]
 
 
 def test_a_checkpoint_that_runs_out_is_reported_as_running_out(tmp_path):
@@ -656,3 +760,62 @@ def test_strict_validation_runs_with_duckdbs_own_limit(tmp_path, monkeypatch):
     from_file(str(path), str(tmp_path / "v.duckdb"), options=IngestOptions(mode="strict"))
     assert seen == [pytest.approx(_limit(duckdb.connect()), rel=0.01)]
     assert seen[0] > ingest.INGEST_MEMORY_LIMIT
+
+
+def _most_rows_in_one_step(plan: dict) -> int:
+    """The largest row count any operator of an analyzed plan put out."""
+    own = int(plan.get("operator_cardinality") or 0)
+    return max([own, *map(_most_rows_in_one_step, plan.get("children", []))])
+
+
+def test_inferring_gtf_parents_never_pairs_rows_by_chromosome_alone(tmp_path, monkeypatch):
+    """The statement that inserts the inferred genes joined exons, attributes
+    and the map of parents in one go, and left the order to DuckDB. For lines
+    with six attributes, 1.x joined exons to genes on sequence and strand
+    first: 650,000 rows for the 1,000 genes here, and four times as many for
+    twice the genes.
+
+    Counted in rows rather than seconds, so that it holds on any machine."""
+    import json
+    import re
+
+    from gffbase import ingest, schema
+
+    genes = 1000
+    path = tmp_path / "exons.gtf"
+    path.write_text(
+        "".join(
+            f"chr{g % 20 + 1}\ts\texon\t{g * 50 + 1 + i * 700}\t{g * 50 + 91 + i * 700}\t.\t+\t.\t"
+            f'gene_id "g{g}"; transcript_id "t{g}"; gene_name "GENE{g}"; '
+            f'transcript_name "TR{g}-201"; tag "basic"; note "segment {i} of {g}";\n'
+            for g in range(genes)
+            for i in range(12)
+        )
+    )
+    most = {}
+
+    def analyzed(name, sql, params):
+        real = getattr(ingest, name)
+
+        def run(con, subfeature, *args):
+            select = sql[re.search(r"^(WITH|SELECT)\b", sql, re.M).start() :]
+            plan = con.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {select}", params).fetchone()[1]
+            plan = json.loads(plan)
+            most[name] = _most_rows_in_one_step(plan[0] if isinstance(plan, list) else plan)
+            return real(con, subfeature, *args)
+
+        monkeypatch.setattr(ingest, name, run)
+
+    analyzed(
+        "_synthesize_transcripts",
+        schema.GTF_SYNTHESIZE_TRANSCRIPTS,
+        ["transcript_id", "exon", "test"],
+    )
+    analyzed("_synthesize_genes", schema.GTF_SYNTHESIZE_GENES, ["gene_id", "exon", "test"])
+    con, stats = from_file(str(path), str(tmp_path / "exons.duckdb"))
+    assert con.execute(
+        "SELECT featuretype, COUNT(*) FROM features GROUP BY 1 ORDER BY 1"
+    ).fetchall() == [("exon", 12 * genes), ("gene", genes), ("transcript", genes)]
+    # Every exon and every inferred transcript once is 13,000.
+    assert set(most) == {"_synthesize_transcripts", "_synthesize_genes"}
+    assert max(most.values()) <= 14 * genes, most

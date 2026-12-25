@@ -1,3 +1,8 @@
+# Every checkout has the same bytes. Git for Windows writes CRLF by default, so
+# the Windows wheel, built from such a checkout, had other line endings than
+# the rest.
+* text=auto eol=lf
+
 # Measurement artifacts are byte-pinned: the historical macOS run is held to a
 # SHA-256 in three places, and the published Linux run is evidence. Git for
 # Windows checks text files out with CRLF by default, which rewrote 285 line

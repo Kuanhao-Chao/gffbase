@@ -14,26 +14,22 @@ Supported versions
 
    * - Version
      - Supported
-   * - 0.4.0
-     - ✅ Current release
-   * - 0.3.1
-     - ✅ Supported
-   * - 0.3.0
-     - ✅ Supported; parts fail under DuckDB 2, fixed in 0.3.1
-   * - 0.2.1
-     - ✅ Supported
-   * - 0.2.0
-     - ⚠️ Silently loses data in cases fixed in 0.2.1; upgrade
-   * - 0.1.0
-     - ⚠️ Affected by two SQL injection vulnerabilities; upgrade to 0.4.0
-   * - < 0.1
-     - ❌
+   * - 0.4.0, the newest release
+     - ✅
+   * - 0.3.1 and earlier
+     - ❌ Upgrade to 0.4.0
 
-0.1.0 carries two SQL injection vulnerabilities, fixed in 0.2.0 and not
-backported (`GHSA-5f5g-g3v5-prrg <https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg>`__). Upgrade to 0.4.0, or if you cannot
-yet, apply the mitigations in the
-:doc:`SQL injection advisory <advisory_sql_injection>`. 0.1.1 was prepared but
-never published.
+Only the newest release gets fixes, security fixes included. It opens the databases that earlier releases built
+(:ref:`compatibility policy <installation--compatibility-policy>`), so upgrading needs no migration. 0.3.1 is the
+last release for Python 3.10.
+
+Known problems in older releases:
+
+- 0.3.0 fails in parts under DuckDB 2, which pip installs by default.
+- 0.2.0 loses data without saying so, in the cases that 0.2.1 fixed.
+- 0.1.0 has two SQL injection vulnerabilities, fixed in 0.2.0
+  (`GHSA-5f5g-g3v5-prrg <https://github.com/Kuanhao-Chao/gffbase/security/advisories/GHSA-5f5g-g3v5-prrg>`__). If you
+  cannot upgrade yet, apply the mitigations in the :doc:`SQL injection advisory <advisory_sql_injection>`.
 
 .. _security--reporting-a-vulnerability:
 
