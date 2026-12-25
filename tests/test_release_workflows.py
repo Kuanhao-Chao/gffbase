@@ -489,6 +489,13 @@ def test_reusable_qualification_has_the_literal_supported_compatibility_matrix()
         "os": ["ubuntu-latest", "macos-latest", "windows-latest"],
         "python-version": ["3.11", "3.12", "3.13", "3.14", "3.15"],
         "spatial": ["rtree", "btree"],
+        # macOS runs the oldest and the newest Python only: GitHub has so few
+        # macOS machines that ten of its jobs made the 0.4.0 run take 12 hours.
+        "exclude": [
+            {"os": "macos-latest", "python-version": "3.12"},
+            {"os": "macos-latest", "python-version": "3.13"},
+            {"os": "macos-latest", "python-version": "3.14"},
+        ],
     }
     assert job["runs-on"] == "${{ matrix.os }}"
     assert job["strategy"]["fail-fast"] == "false"
