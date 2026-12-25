@@ -29,6 +29,24 @@ Fixed
   the number of genes. A file with 9,000 genes and 108,000 exons took 22 s and now takes 2.5 s. DuckDB 2 was
   not affected, and the database is the same.
 
+.. _changelog--unreleased-testing-and-ci:
+
+Testing and CI
+~~~~~~~~~~~~~~
+
+- **The files in the Windows wheel are the same as in the others.** They had Windows line endings, from the
+  checkout the wheel was built in. The release now refuses such a wheel.
+- **The release run tests macOS on Python 3.11 and 3.15 only,** the oldest and the newest. Waiting for macOS
+  machines made up most of a 12-hour run. The macOS wheels are still installed and tried on all five versions.
+
+.. _changelog--unreleased-documentation:
+
+Documentation
+~~~~~~~~~~~~~
+
+- **Only the newest release is supported.** The security policy used to list every release since 0.2.1. Fixes go
+  into the newest one, which opens the databases of the others.
+
 .. _changelog--040:
 
 `0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24

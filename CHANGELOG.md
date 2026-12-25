@@ -23,6 +23,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   number of genes. A file with 9,000 genes and 108,000 exons took 22 s and now
   takes 2.5 s. DuckDB 2 was not affected, and the database is the same.
 
+### Testing and CI
+
+- **The files in the Windows wheel are the same as in the others.** They had
+  Windows line endings, from the checkout the wheel was built in. The release
+  now refuses such a wheel.
+- **The release run tests macOS on Python 3.11 and 3.15 only,** the oldest and
+  the newest. Waiting for macOS machines made up most of a 12-hour run. The
+  macOS wheels are still installed and tried on all five versions.
+
+### Documentation
+
+- **Only the newest release is supported.** The security policy used to list
+  every release since 0.2.1. Fixes go into the newest one, which opens the
+  databases of the others.
+
 ## [0.4.0] — 2026-12-24
 
 Fixes for writes, strict mode and databases gffbase didn't build, faster large
