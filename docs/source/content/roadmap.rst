@@ -19,8 +19,6 @@ Speed and memory
   under DuckDB 2 (:ref:`performance--duckdb-2-per-statement-cost`). In gffutils they take a few hundredths of
   a millisecond.
 - Build any human annotation in under 2 GB of memory. GENCODE needs 2.6 to 2.8 GiB.
-- Recover from running out of memory in every case. ``create_db()`` rolls a step back and tries it again with
-  more memory. If the rollback itself runs out, it stops with an error.
 
 .. _roadmap--priority-2-set-based-workflows:
 

@@ -2527,9 +2527,28 @@ class _MemoryBudget:
         self.limit = min(self.limit * 2, self.ceiling)
         try:
             self._set(self.limit)
+        except duckdb.OutOfMemoryException:
+            # `_roll_back` left the ceiling in force, and DuckDB refuses to go
+            # below what it holds and cannot write out. The ceiling stays.
+            self.limit = self.ceiling
         except duckdb.FatalException as fatal:
             self._raise_fatal(fatal)
         _log.info("raising DuckDB's memory limit to %.1f GiB", self.limit / 2**30)
+
+    def _roll_back(self) -> None:
+        """ROLLBACK after running out, with memory to do it in.
+
+        Undoing an UPDATE or a DELETE reads back what the step spilled. At the
+        limit the step ran out at, that can run out too, and DuckDB then
+        invalidates the whole database, so nothing was left to retry (F11 in
+        the 0.3.0 campaign). A failed transaction takes no statement but
+        ROLLBACK, so the limit, which belongs to the database and not to the
+        connection, is raised from a second one. `_grow` sets the retry's.
+        """
+        with contextlib.suppress(duckdb.Error), contextlib.closing(self.con.cursor()) as second:
+            second.execute(f"SET memory_limit = '{int(self.ceiling)}B'")
+        with contextlib.suppress(duckdb.Error):
+            self.con.execute("ROLLBACK")
 
     def _exhausted(
         self, exc: BaseException, *, invalidated: bool = False, limit: int | None = None
@@ -2616,8 +2635,8 @@ class _MemoryBudget:
             try:
                 self.con.execute("BEGIN TRANSACTION")
             except duckdb.FatalException as exc:
-                # The rollback before this retry ran out of memory too, and
-                # DuckDB invalidated the database (F11 in the 0.3.0 campaign).
+                # The rollback before this retry ran out even at the ceiling,
+                # and DuckDB invalidated the database.
                 self._raise_fatal(exc)
             try:
                 result = fn()
@@ -2630,8 +2649,7 @@ class _MemoryBudget:
                     with contextlib.suppress(duckdb.Error):
                         self.con.execute("ROLLBACK")
                     raise
-                with contextlib.suppress(duckdb.Error):
-                    self.con.execute("ROLLBACK")
+                self._roll_back()
                 state.clear()
                 state.update(snapshot)
                 self._grow(exc)

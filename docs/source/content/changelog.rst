@@ -8,6 +8,22 @@ All notable changes to GFFBase are documented here.
 The format follows `Keep a Changelog <https://keepachangelog.com/en/1.1.0/>`__, and
 this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
+.. _changelog--unreleased:
+
+`Unreleased <https://github.com/Kuanhao-Chao/gffbase/compare/v0.4.0...HEAD>`__
+------------------------------------------------------------------------------
+
+.. _changelog--unreleased-fixed:
+
+Fixed
+~~~~~
+
+- **create_db stopped when undoing a step ran out of memory.** Strict mode joins lines that share an ID, and
+  a GTF's missing transcripts and genes are worked out, each in a step that is rolled back and tried again
+  with more memory when it runs out. The rollback ran at the limit that had just run out. When it ran out
+  too, on a nearly full disk for example, DuckDB invalidated the database and ``create_db`` raised
+  ``OutOfMemoryException``. The rollback now has all the memory DuckDB may use, and the step is tried again.
+
 .. _changelog--040:
 
 `0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24

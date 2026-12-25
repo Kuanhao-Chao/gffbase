@@ -212,6 +212,8 @@ class _FakeConnection:
     statement's first word(s) and its occurrence (1 for its first run) to the
     exception that run raises -- which is how a database DuckDB invalidated
     behaves: one statement runs out of memory, and the ones after it fail.
+    `log` lists what ran, on this connection and on its cursors, which are
+    connections of their own to the same database.
     """
 
     KINDS = ("BEGIN", "COMMIT", "ROLLBACK", "CHECKPOINT", "SET memory_limit")
@@ -220,6 +222,16 @@ class _FakeConnection:
         self.settings = settings
         self.fail = fail
         self.seen: dict[str, int] = {}
+        self.log: list[tuple[str, str]] = []
+        self.name = "main"
+
+    def cursor(self):
+        other = _FakeConnection(self.settings, self.fail)
+        other.seen, other.log, other.name = self.seen, self.log, "second"
+        return other
+
+    def close(self):
+        self.log.append((self.name, "close"))
 
     def execute(self, sql, params=None):
         import re
@@ -229,6 +241,7 @@ class _FakeConnection:
             return _Rows([(self.settings[setting.group(1)],)])
         kind = next((k for k in self.KINDS if sql.startswith(k)), sql)
         self.seen[kind] = self.seen.get(kind, 0) + 1
+        self.log.append((self.name, sql))
         exc = self.fail.get((kind, self.seen[kind]))
         if exc is not None:
             raise exc
@@ -278,6 +291,97 @@ def test_an_invalidated_database_after_running_out_is_reported_as_running_out(tm
     assert f"spills to {tmp_path / 'b.duckdb.tmp'}, on a disk with " in message
     assert " GiB free (max_temp_directory_size: 90% of available disk space)" in message
     assert "pragmas={'temp_directory'" in message and "pragmas={'memory_limit'" in message
+
+
+def test_a_step_whose_rollback_needs_more_memory_is_still_retried(tmp_path, monkeypatch):
+    """A rollback reads back what the step spilled. At the limit the step ran
+    out at, it ran out as well, and DuckDB invalidated the database: ingest
+    stopped where twice the limit would have done. Real DuckDB, because the
+    fix rests on what DuckDB lets a second connection do meanwhile."""
+    import duckdb
+    from gffbase import ingest
+
+    monkeypatch.setattr(ingest, "INGEST_MEMORY_LIMIT", 40 * 2**20)
+    dbfn = str(tmp_path / "rollback.duckdb")
+    con = duckdb.connect(dbfn)
+    con.execute("SET threads = 4")
+    con.execute(
+        "CREATE TABLE t AS SELECT i AS id, (i % 7)::INTEGER AS seg, 'v' || i AS v "
+        "FROM range(3000000) r(i)"
+    )
+    con.execute("CHECKPOINT")
+    before = con.execute("SELECT COUNT(*), SUM(seg), MAX(v) FROM t").fetchone()
+    # Room to spill for a while, so that there is something to read back.
+    con.execute("SET max_temp_directory_size = '30MB'")
+    budget = ingest._MemoryBudget(con, dbfn, None)
+    assert budget.active
+    limits = []
+
+    def step():
+        limits.append(budget.limit)
+        if len(limits) == 1:
+            con.execute("UPDATE t SET v = v || 'x', seg = seg + 1")
+        return con.execute("SELECT COUNT(*), SUM(seg), MAX(v) FROM t").fetchone()
+
+    assert budget.stage(step, {}) == before
+    assert limits == [40 * 2**20, 80 * 2**20]
+    assert _limit(con) == pytest.approx(80 * 2**20, rel=0.01)
+    con.close()
+
+
+def test_the_rollback_before_a_retry_runs_with_all_the_memory_there_is(tmp_path):
+    """A failed transaction takes no statement but ROLLBACK, so a second
+    connection raises the limit, which is the whole database's. The retry then
+    starts at twice the limit that ran out, not at everything."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    con = _FakeConnection(_settings(tmp_path), {})
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+
+    con.log.clear()
+    budget.stage(short_once, {})
+    assert attempts == [INGEST_MEMORY_LIMIT, 2 * INGEST_MEMORY_LIMIT]
+    assert con.log == [
+        ("main", "BEGIN TRANSACTION"),
+        ("second", f"SET memory_limit = '{4 * 2**30}B'"),
+        ("second", "close"),
+        ("main", "ROLLBACK"),
+        ("main", f"SET memory_limit = '{2 * INGEST_MEMORY_LIMIT}B'"),
+        ("main", "BEGIN TRANSACTION"),
+        ("main", "COMMIT"),
+    ]
+
+
+def test_a_retry_keeps_the_full_limit_when_duckdb_cannot_lower_it(tmp_path):
+    """Lowering the limit makes DuckDB write out what no longer fits, and it
+    refuses when it cannot, on a full disk for example. The retry then has
+    more memory than planned, which is no reason to stop."""
+    import duckdb
+    from gffbase.ingest import INGEST_MEMORY_LIMIT, _MemoryBudget
+
+    con = _FakeConnection(
+        _settings(tmp_path),
+        # 1 is the budget's own start, 2 the raise before the rollback.
+        {("SET memory_limit", 3): duckdb.OutOfMemoryException("Failed to change memory limit")},
+    )
+    budget = _MemoryBudget(con, str(tmp_path / "b.duckdb"), None)
+    attempts = []
+
+    def short_once():
+        attempts.append(budget.limit)
+        if len(attempts) == 1:
+            raise duckdb.OutOfMemoryException("Out of Memory Error: could not allocate block")
+        return "done"
+
+    assert budget.stage(short_once, {}) == "done"
+    assert attempts == [INGEST_MEMORY_LIMIT, budget.ceiling]
 
 
 def test_a_checkpoint_that_runs_out_is_reported_as_running_out(tmp_path):
