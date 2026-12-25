@@ -1225,7 +1225,7 @@ def resolve_synthesized_ids(con, options, autoinc: dict, fmt: str) -> int:
             if isinstance(wanted, str) and wanted != group_key:
                 con.execute(
                     GTF_PROPAGATE_ATTRIBUTE,
-                    [featuretype, group_key, wanted, wanted, featuretype, wanted],
+                    [group_key, wanted, featuretype, wanted, featuretype, wanted],
                 )
 
     rows = con.execute(
@@ -2817,7 +2817,7 @@ def _synthesize_transcripts(
 ) -> int:
     """Run the GROUP BY transcript synthesis. Returns rows inserted."""
     before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
-    con.execute(GTF_SYNTHESIZE_TRANSCRIPTS, [source, transcript_key, subfeature])
+    con.execute(GTF_SYNTHESIZE_TRANSCRIPTS, [transcript_key, subfeature, source])
     after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'transcript'")
     n = after - before
     # Make the synthesized transcripts visible to subsequent passes by giving
@@ -2836,7 +2836,7 @@ def _synthesize_genes(
     source: str = DERIVED_SOURCE[MODE_COMPAT],
 ) -> int:
     before = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
-    con.execute(GTF_SYNTHESIZE_GENES, [source, gene_key, subfeature])
+    con.execute(GTF_SYNTHESIZE_GENES, [gene_key, subfeature, source])
     after = scalar(con, "SELECT COUNT(*) FROM features WHERE featuretype = 'gene'")
     n = after - before
     # Mirror the synthesized gene_id into attributes so downstream queries

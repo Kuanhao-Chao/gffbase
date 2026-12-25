@@ -24,6 +24,11 @@ Fixed
   too, on a nearly full disk for example, DuckDB invalidated the database and ``create_db`` raised
   ``OutOfMemoryException``. The rollback now has all the memory DuckDB may use, and the step is tried again.
 
+- **A GTF without gene lines was slow to load under DuckDB 1.x.** Working out the genes paired every exon with
+  every gene on the same chromosome and strand before comparing their IDs, so the time grew with the square of
+  the number of genes. A file with 9,000 genes and 108,000 exons took 22 s and now takes 2.5 s. DuckDB 2 was
+  not affected, and the database is the same.
+
 .. _changelog--040:
 
 `0.4.0 <https://github.com/Kuanhao-Chao/gffbase/compare/v0.3.1...v0.4.0>`__ — 2026-12-24

@@ -404,18 +404,31 @@ WHERE features.id = r.feature_id AND features.attributes_blob IS NULL;
 
 # 3. GTF transcript synthesis. The temporary parent map makes the grouping
 #    key location-aware without changing schema v2 or the raw child rows.
+#
+#    The child rows are summed up by parent attribute and location before the
+#    map is joined, here and in 3c, 3d and 4. Joined in one go, DuckDB picks
+#    the order, and 1.x could start with children and map on sequence and
+#    strand alone: every exon of a chromosome paired with every gene on it.
 GTF_SYNTHESIZE_TRANSCRIPTS = """
 INSERT INTO features (id, seqid, source, featuretype, start, "end",
                       score, strand, frame,
                       attributes_blob, extra_blob, file_order, is_synthetic,
                       raw_id)
+WITH children AS (
+    SELECT a.value AS raw_id, f.seqid, f.strand,
+           MIN(f.start) AS start, MAX(f."end") AS "end"
+    FROM features f
+    JOIN attributes a ON a.feature_id = f.id AND a.key = ?   -- gtf_transcript_key
+    WHERE f.featuretype = ?                          -- subfeature, e.g. 'exon'
+    GROUP BY a.value, f.seqid, f.strand
+)
 SELECT
     m.resolved_id              AS id,
     m.seqid                    AS seqid,
     ?                          AS source,        -- DERIVED_SOURCE[mode]
     'transcript'               AS featuretype,
-    MIN(f.start)               AS start,
-    MAX(f."end")               AS "end",
+    c.start                    AS start,
+    c."end"                    AS "end",
     '.'                        AS score,
     m.strand                   AS strand,
     '.'                        AS frame,
@@ -428,16 +441,13 @@ SELECT
     -- make the multipart resolve pass group every synthetic feature
     -- together.
     m.raw_id                   AS raw_id
-FROM features f
-JOIN attributes a ON a.feature_id = f.id AND a.key = ?   -- gtf_transcript_key
-JOIN __gtf_parent_map m
-  ON m.parent_type = 'transcript'
- AND m.raw_id = a.value
- AND m.seqid = f.seqid
- AND m.strand IS NOT DISTINCT FROM f.strand
-WHERE f.featuretype = ?                          -- subfeature, e.g. 'exon'
-  AND m.resolved_id NOT IN (SELECT id FROM features)
-GROUP BY m.resolved_id, m.raw_id, m.seqid, m.strand, m.first_file_order;
+FROM __gtf_parent_map m
+JOIN children c
+  ON c.raw_id = m.raw_id
+ AND c.seqid = m.seqid
+ AND c.strand IS NOT DISTINCT FROM m.strand
+WHERE m.parent_type = 'transcript'
+  AND m.resolved_id NOT IN (SELECT id FROM features);
 """
 
 # 3b. Mirror the synthesized transcript_id back into the attributes table so
@@ -459,22 +469,25 @@ WHERE f.featuretype = 'transcript' AND f.is_synthetic = TRUE;
 #     a single pass after all synthesis completes — eliminating duplicate rows.
 GTF_PROPAGATE_GENE_ID = """
 INSERT INTO attributes (feature_id, key, value, idx)
-WITH pairs AS (
-    SELECT
-        m.resolved_id AS transcript_id,
-        gid.value AS gene_id,
-        COUNT(*) AS cnt
+WITH children AS (
+    SELECT tid.value AS raw_id, child.seqid, child.strand,
+           gid.value AS gene_id, COUNT(*) AS cnt
     FROM attributes tid
     JOIN attributes gid ON gid.feature_id = tid.feature_id
     JOIN features child ON child.id = tid.feature_id
-    JOIN __gtf_parent_map m
-      ON m.parent_type = 'transcript'
-     AND m.raw_id = tid.value
-     AND m.seqid = child.seqid
-     AND m.strand IS NOT DISTINCT FROM child.strand
     WHERE tid.key = ?                            -- gtf_transcript_key
       AND gid.key = ?                            -- gtf_gene_key
-    GROUP BY m.resolved_id, gid.value
+    GROUP BY tid.value, child.seqid, child.strand, gid.value
+),
+pairs AS (
+    SELECT m.resolved_id AS transcript_id, c.gene_id, SUM(c.cnt) AS cnt
+    FROM __gtf_parent_map m
+    JOIN children c
+      ON c.raw_id = m.raw_id
+     AND c.seqid = m.seqid
+     AND c.strand IS NOT DISTINCT FROM m.strand
+    WHERE m.parent_type = 'transcript'
+    GROUP BY m.resolved_id, c.gene_id
 ),
 ranked AS (
     SELECT
@@ -501,18 +514,24 @@ WHERE t.featuretype = 'transcript' AND t.is_synthetic = TRUE;
 #     inconsistent GTF still resolves deterministically.
 GTF_PROPAGATE_ATTRIBUTE = """
 INSERT INTO attributes (feature_id, key, value, idx)
-WITH pairs AS (
-    SELECT m.resolved_id AS group_value, a.value AS carried, COUNT(*) AS cnt
+WITH children AS (
+    SELECT g.value AS raw_id, child.seqid, child.strand, a.value AS carried,
+           COUNT(*) AS cnt
     FROM attributes g
     JOIN attributes a ON a.feature_id = g.feature_id
     JOIN features child ON child.id = g.feature_id
-    JOIN __gtf_parent_map m
-      ON m.parent_type = ?
-     AND m.raw_id = g.value
-     AND m.seqid = child.seqid
-     AND m.strand IS NOT DISTINCT FROM child.strand
     WHERE g.key = ? AND a.key = ?
-    GROUP BY m.resolved_id, a.value
+    GROUP BY g.value, child.seqid, child.strand, a.value
+),
+pairs AS (
+    SELECT m.resolved_id AS group_value, c.carried, SUM(c.cnt) AS cnt
+    FROM __gtf_parent_map m
+    JOIN children c
+      ON c.raw_id = m.raw_id
+     AND c.seqid = m.seqid
+     AND c.strand IS NOT DISTINCT FROM m.strand
+    WHERE m.parent_type = ?
+    GROUP BY m.resolved_id, c.carried
 ),
 ranked AS (
     SELECT group_value, carried,
@@ -534,13 +553,21 @@ INSERT INTO features (id, seqid, source, featuretype, start, "end",
                       score, strand, frame,
                       attributes_blob, extra_blob, file_order, is_synthetic,
                       raw_id)
+WITH children AS (
+    SELECT a.value AS raw_id, f.seqid, f.strand,
+           MIN(f.start) AS start, MAX(f."end") AS "end"
+    FROM features f
+    JOIN attributes a ON a.feature_id = f.id AND a.key = ?   -- gtf_gene_key
+    WHERE f.featuretype IN ('transcript', ?)        -- transcript + subfeature
+    GROUP BY a.value, f.seqid, f.strand
+)
 SELECT
     m.resolved_id              AS id,
     m.seqid                    AS seqid,
     ?                          AS source,        -- DERIVED_SOURCE[mode]
     'gene'                     AS featuretype,
-    MIN(f.start)               AS start,
-    MAX(f."end")               AS "end",
+    c.start                    AS start,
+    c."end"                    AS "end",
     '.'                        AS score,
     m.strand                   AS strand,
     '.'                        AS frame,
@@ -553,16 +580,13 @@ SELECT
     -- make the multipart resolve pass group every synthetic feature
     -- together.
     m.raw_id                   AS raw_id
-FROM features f
-JOIN attributes a ON a.feature_id = f.id AND a.key = ?   -- gtf_gene_key
-JOIN __gtf_parent_map m
-  ON m.parent_type = 'gene'
- AND m.raw_id = a.value
- AND m.seqid = f.seqid
- AND m.strand IS NOT DISTINCT FROM f.strand
-WHERE f.featuretype IN ('transcript', ?)        -- transcript + subfeature
-  AND m.resolved_id NOT IN (SELECT id FROM features)
-GROUP BY m.resolved_id, m.raw_id, m.seqid, m.strand, m.first_file_order;
+FROM __gtf_parent_map m
+JOIN children c
+  ON c.raw_id = m.raw_id
+ AND c.seqid = m.seqid
+ AND c.strand IS NOT DISTINCT FROM m.strand
+WHERE m.parent_type = 'gene'
+  AND m.resolved_id NOT IN (SELECT id FROM features);
 """
 
 

@@ -760,3 +760,62 @@ def test_strict_validation_runs_with_duckdbs_own_limit(tmp_path, monkeypatch):
     from_file(str(path), str(tmp_path / "v.duckdb"), options=IngestOptions(mode="strict"))
     assert seen == [pytest.approx(_limit(duckdb.connect()), rel=0.01)]
     assert seen[0] > ingest.INGEST_MEMORY_LIMIT
+
+
+def _most_rows_in_one_step(plan: dict) -> int:
+    """The largest row count any operator of an analyzed plan put out."""
+    own = int(plan.get("operator_cardinality") or 0)
+    return max([own, *map(_most_rows_in_one_step, plan.get("children", []))])
+
+
+def test_inferring_gtf_parents_never_pairs_rows_by_chromosome_alone(tmp_path, monkeypatch):
+    """The statement that inserts the inferred genes joined exons, attributes
+    and the map of parents in one go, and left the order to DuckDB. For lines
+    with six attributes, 1.x joined exons to genes on sequence and strand
+    first: 650,000 rows for the 1,000 genes here, and four times as many for
+    twice the genes.
+
+    Counted in rows rather than seconds, so that it holds on any machine."""
+    import json
+    import re
+
+    from gffbase import ingest, schema
+
+    genes = 1000
+    path = tmp_path / "exons.gtf"
+    path.write_text(
+        "".join(
+            f"chr{g % 20 + 1}\ts\texon\t{g * 50 + 1 + i * 700}\t{g * 50 + 91 + i * 700}\t.\t+\t.\t"
+            f'gene_id "g{g}"; transcript_id "t{g}"; gene_name "GENE{g}"; '
+            f'transcript_name "TR{g}-201"; tag "basic"; note "segment {i} of {g}";\n'
+            for g in range(genes)
+            for i in range(12)
+        )
+    )
+    most = {}
+
+    def analyzed(name, sql, params):
+        real = getattr(ingest, name)
+
+        def run(con, subfeature, *args):
+            select = sql[re.search(r"^(WITH|SELECT)\b", sql, re.M).start() :]
+            plan = con.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {select}", params).fetchone()[1]
+            plan = json.loads(plan)
+            most[name] = _most_rows_in_one_step(plan[0] if isinstance(plan, list) else plan)
+            return real(con, subfeature, *args)
+
+        monkeypatch.setattr(ingest, name, run)
+
+    analyzed(
+        "_synthesize_transcripts",
+        schema.GTF_SYNTHESIZE_TRANSCRIPTS,
+        ["transcript_id", "exon", "test"],
+    )
+    analyzed("_synthesize_genes", schema.GTF_SYNTHESIZE_GENES, ["gene_id", "exon", "test"])
+    con, stats = from_file(str(path), str(tmp_path / "exons.duckdb"))
+    assert con.execute(
+        "SELECT featuretype, COUNT(*) FROM features GROUP BY 1 ORDER BY 1"
+    ).fetchall() == [("exon", 12 * genes), ("gene", genes), ("transcript", genes)]
+    # Every exon and every inferred transcript once is 13,000.
+    assert set(most) == {"_synthesize_transcripts", "_synthesize_genes"}
+    assert max(most.values()) <= 14 * genes, most
