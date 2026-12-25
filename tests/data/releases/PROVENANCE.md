@@ -13,8 +13,10 @@ users have. `../v1/` has one from before schema v2.
 | `0.3.0-strict.duckdb.gz` | gffbase 0.3.0 | `mode="strict"`, with an R-tree |
 | `0.3.1-compat.duckdb.gz` | gffbase 0.3.1 | `merge_strategy="create_unique"`, no R-tree |
 | `0.3.1-strict.duckdb.gz` | gffbase 0.3.1 | `mode="strict"`, with an R-tree |
+| `0.4.0-compat.duckdb.gz` | gffbase 0.4.0 | `merge_strategy="create_unique"`, no R-tree |
+| `0.4.0-strict.duckdb.gz` | gffbase 0.4.0 | `mode="strict"`, with an R-tree |
 
-All six come from `source.gff3` in this directory, with DuckDB 1.5.5, PyArrow
+All eight come from `source.gff3` in this directory, with DuckDB 1.5.5, PyArrow
 27.0.0 and Python 3.12 on macOS arm64. They are stored gzipped, because DuckDB
 allocates about 6 MB for each.
 

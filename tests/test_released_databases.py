@@ -69,7 +69,7 @@ def _answers(db: gffbase.FeatureDB) -> dict:
 
 def test_there_is_a_database_from_each_release_and_mode():
     assert {(n.split("-")[0], _mode(n)) for n in BUILT} == {
-        (version, mode) for version in ("0.2.1", "0.3.0", "0.3.1") for mode in OPTIONS
+        (version, mode) for version in ("0.2.1", "0.3.0", "0.3.1", "0.4.0") for mode in OPTIONS
     }
 
 
